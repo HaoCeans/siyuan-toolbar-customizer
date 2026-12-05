@@ -21,6 +21,7 @@ import {
 import { showConfirmDialog as showConfirmDialogModal } from '../dialog'
 import { showIconPicker as showIconPickerModal } from '../iconPicker'
 import { createQuickNoteTargetDocIdField } from '../quickNoteDocIdField'
+import { createTtsBlockMenuConfig } from './ttsBlockMenuConfig'
 import { showMessage } from 'siyuan'
 
 /**
@@ -1558,7 +1559,7 @@ export function createMobileButtonItem(
       bottomDistSlider.type = 'range'
       bottomDistSlider.min = '0'
       bottomDistSlider.max = '200'
-      bottomDistSlider.step = '5'
+      bottomDistSlider.step = '1'
       bottomDistSlider.value = String(button.bottomDistance ?? 80)
       bottomDistSlider.style.cssText = 'flex: 1; accent-color: var(--b3-theme-primary);'
 
@@ -1736,6 +1737,12 @@ export function createMobileButtonItem(
 
 	      authorToolContainer.appendChild(floatOpacityConfigDiv)
 
+	      // 朗读按钮配置区（块菜单入口开关）
+	      const ttsBlockMenuConfigDiv = createTtsBlockMenuConfig(button)
+	      ttsBlockMenuConfigDiv.id = 'tts-block-menu-config-mobile'
+	      ttsBlockMenuConfigDiv.style.cssText += ' margin-top: 8px; padding: 10px 12px; background: rgba(66, 133, 244, 0.06); border-radius: 6px; border: 1px solid rgba(66, 133, 244, 0.15);'
+	      authorToolContainer.appendChild(ttsBlockMenuConfigDiv)
+
       // 日记顶部或底部配置区（说明 + 位置选择 + 笔记本ID + 等待时间配置）
       const diaryConfigDiv = document.createElement('div')
       diaryConfigDiv.id = 'diary-config-mobile'
@@ -1884,6 +1891,7 @@ export function createMobileButtonItem(
       // 根据当前选择显示/隐藏配置区
       const updateVisibility = () => {
         const subtype = subtypeSelect.value
+        ttsBlockMenuConfigDiv.style.display = subtype === 'tts' ? 'flex' : 'none'
         if (subtype === 'database') {
           docConfigDiv.style.display = 'none'
           dbConfigDiv.style.display = 'flex'

@@ -119,6 +119,7 @@ import { init as initMobileOutline, cleanup as cleanupMobileOutline } from './ui
 	import { init as initDesktopOutline, cleanup as cleanupDesktopOutline } from './ui/desktopOutline'
 import { init as initMobileDocNav, cleanup as cleanupMobileDocNav } from './ui/mobileDocNav'
 	import { init as initDesktopDocNav, cleanup as cleanupDesktopDocNav } from './ui/desktopDocNav'
+import { initBazaarReadmeAnchor, cleanupBazaarReadmeAnchor } from './ui/bazaarReadmeAnchor'
 import {
   syncMobileTopLineBreakButton,
   destroyMobileTopLineBreakButton
@@ -757,9 +758,9 @@ export default class ToolbarCustomizer extends Plugin {
         }
       }
 
-      // 升级兼容：思源 v3.8.9+ 移动端新增撤销/重做按钮，插件默认隐藏并换成自定义按钮。
-      // 已有配置缺少时补上，并按当前视觉顺序（sort 降序 = 工具栏从左到右）插到命令面板左边，
-      // 同时重排 sort，保证不破坏用户已有的自定义排序。
+      // 升级兼容：思源 v3.8.9+ 移动端自带撤销/重做与页签前进/后退，
+      // 插件不再提供这两个默认按钮，从已有配置中移除（含上一版临时改为页签前进/后退的按钮）。
+      // 只按插件默认 id 与本次未发布的 builtinId 移除，用户自己新增的其它按钮保持不变。
       // 先兼容上一版把撤销/重做放在「鲸鱼定制工具箱」里的配置：改回思源内置功能。
       this.mobileButtonConfigs.forEach(btn => {
         const subtype = (btn as any).authorToolSubtype
@@ -773,31 +774,12 @@ export default class ToolbarCustomizer extends Plugin {
           }
         }
       })
-      const hasUndoButton = this.mobileButtonConfigs.some(btn => btn.id === 'undo-mobile')
-      const hasRedoButton = this.mobileButtonConfigs.some(btn => btn.id === 'redo-mobile')
-      if (!hasUndoButton || !hasRedoButton) {
-        const undoTemplate = DEFAULT_MOBILE_BUTTONS.find(btn => btn.id === 'undo-mobile')
-        const redoTemplate = DEFAULT_MOBILE_BUTTONS.find(btn => btn.id === 'redo-mobile')
-        if (undoTemplate && redoTemplate) {
-          const ordered = [...this.mobileButtonConfigs].sort((a, b) => (b.sort ?? 0) - (a.sort ?? 0))
-          const existingUndo = ordered.find(btn => btn.id === 'undo-mobile')
-          const existingRedo = ordered.find(btn => btn.id === 'redo-mobile')
-          const withoutHistory = ordered.filter(btn => btn.id !== 'undo-mobile' && btn.id !== 'redo-mobile')
-          const undoButton = existingUndo ?? { ...undoTemplate }
-          const redoButton = existingRedo ?? { ...redoTemplate }
-          const commandPanelIndex = withoutHistory.findIndex(btn => btn.id === 'command-panel-mobile')
-          const readonlyIndex = withoutHistory.findIndex(btn => btn.id === 'readonly-mobile')
-          const insertIndex = commandPanelIndex >= 0
-            ? commandPanelIndex
-            : (readonlyIndex >= 0 ? readonlyIndex : 0)
-          // 视觉顺序：撤销 → 重做 → 命令面板
-          withoutHistory.splice(insertIndex, 0, undoButton, redoButton)
-          withoutHistory.forEach((btn, idx) => {
-            btn.sort = withoutHistory.length - 1 - idx
-          })
-          this.mobileButtonConfigs = withoutHistory
-        }
-      }
+      this.mobileButtonConfigs = this.mobileButtonConfigs.filter(btn =>
+        btn.id !== 'undo-mobile'
+        && btn.id !== 'redo-mobile'
+        && btn.builtinId !== 'tabs-back'
+        && btn.builtinId !== 'tabs-forward'
+      )
 
       // 加载电脑端小功能配置
       const savedDesktopFeatureConfig = await this.loadData('desktopFeatureConfig')
@@ -1234,7 +1216,8 @@ export default class ToolbarCustomizer extends Plugin {
         eventBus: this.eventBus,
         bottomDistance: desktopDocNavBtn?.bottomDistance,
         autoHideOnScroll: desktopDocNavBtn?.autoHideOnScroll,
-        draggable: desktopDocNavBtn?.docNavDraggable ?? true
+        draggable: desktopDocNavBtn?.docNavDraggable ?? true,
+        replaceCurrentTab: desktopDocNavBtn?.docNavReplaceTab ?? false
       })
     }
 
@@ -1290,6 +1273,11 @@ export default class ToolbarCustomizer extends Plugin {
     // ===== 块菜单：从当前块朗读到末尾 =====
     // 桌面端挂 click-blockicon（块标菜单）；手机端挂 open-menu-content（长按操作条「插件」里）
     initTTSBlockMenu()
+
+    // ===== 集市 README 页内锚点 =====
+    // 集市会把 README 里 #锚点 链接重写成 GitHub 绝对地址并走 target=_blank，
+    // 这里改为在集市页面内滚动到「打赏支持」章节
+    initBazaarReadmeAnchor()
 
     // ===== 兼容：第三方“一键记事”弹窗 textarea 的模板右键菜单 =====
     // 第三方插件的弹窗通常使用 textarea，右键不会触发 open-menu-content（该事件仅针对 protyle 编辑器菜单）。
@@ -1508,6 +1496,9 @@ export default class ToolbarCustomizer extends Plugin {
 
     // 清理手机端原生搜索增强
     cleanupSearchTweak()
+
+    // 清理集市 README 页内锚点监听
+    cleanupBazaarReadmeAnchor()
 
     // 清理桌面端标签页Tab资源
     cleanupDesktopTabs()

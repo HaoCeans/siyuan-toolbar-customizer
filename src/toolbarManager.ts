@@ -173,6 +173,8 @@ export interface ButtonConfig {
   floatOpacity?: number;     // 悬浮弹窗透明度 (0~1)，默认 0.72
   autoHideOnScroll?: boolean; // 悬浮面板：向上滚动隐藏、向下滚动显示（仅 mobile 侧相关功能）
   docNavDraggable?: boolean; // 桌面前一篇/后一篇导航栏允许鼠标拖拽（默认 true）
+  docNavReplaceTab?: boolean; // 桌面前一篇/后一篇：替换当前页签打开（默认 false = 新开页签）
+  ttsBlockMenu?: boolean; // 朗读按钮：在块菜单显示「从当前块朗读到末尾」（默认 false）
   floatPanelPosition?: 'top' | 'center' | 'bottom'; // 悬浮弹窗垂直位置：top=顶部, center=居中(默认), bottom=底部
 	  maxVisibleTabs?: number;   // 手机端标签页：最大可见标签数 (1~10)，超出后可滚动，默认 10
 	  collapseStyle?: 'preview' | 'minimal'; // 折叠面板样式：preview=收起显示预览小图标, minimal=收起仅显示展开手柄
@@ -471,34 +473,6 @@ export const DEFAULT_MOBILE_BUTTONS: ButtonConfig[] = [
     sort: 3,
     platform: 'mobile',
     showNotification: true
-  },
-  {
-    id: 'undo-mobile',
-    name: '撤销',
-    nameKey: 'button.default.undo',
-    type: 'builtin',
-    builtinId: 'history-undo',
-    icon: 'lucide:Undo2',
-    iconSize: 23,
-    minWidth: 23,
-    marginRight: 10,
-    sort: 5,
-    platform: 'mobile',
-    showNotification: false
-  },
-  {
-    id: 'redo-mobile',
-    name: '重做',
-    nameKey: 'button.default.redo',
-    type: 'builtin',
-    builtinId: 'history-redo',
-    icon: 'lucide:Redo2',
-    iconSize: 23,
-    minWidth: 23,
-    marginRight: 10,
-    sort: 4,
-    platform: 'mobile',
-    showNotification: false
   },
   {
     id: 'readonly-mobile',
@@ -2616,8 +2590,6 @@ const DEFAULT_NAME_BY_ID: Record<string, { key: string; legacy: string[] }> = {
   'more-desktop': { key: 'button.default.more', legacy: ['更多'] }, 'more-mobile': { key: 'button.default.more', legacy: ['更多'] },
   'doc-desktop': { key: 'button.default.menu', legacy: ['打开菜单'] }, 'doc-mobile': { key: 'button.default.menu', legacy: ['打开菜单'] },
   'command-panel-mobile': { key: 'button.default.commandPanel', legacy: ['命令面板'] },
-  'undo-mobile': { key: 'button.default.undo', legacy: ['撤销'] },
-  'redo-mobile': { key: 'button.default.redo', legacy: ['重做'] },
   'readonly-desktop': { key: 'button.default.lock', legacy: ['锁住文档'] }, 'readonly-mobile': { key: 'button.default.lock', legacy: ['锁住文档'] },
   'plugin-settings-desktop': { key: 'button.default.pluginSettings', legacy: ['插件设置'] }, 'plugin-settings-mobile': { key: 'button.default.pluginSettings', legacy: ['插件设置'] },
   'open-diary-desktop': { key: 'button.default.dailyNote', legacy: ['打开日记'] }, 'open-diary-mobile': { key: 'button.default.dailyNote', legacy: ['打开日记'] },
@@ -2629,6 +2601,19 @@ export function getButtonDisplayName(config: Pick<ButtonConfig, 'id' | 'name' | 
   const entry = DEFAULT_NAME_BY_ID[config.id]
   if (!entry || (config.nameKey && config.nameKey !== entry.key)) return config.name
   return entry.legacy.includes(config.name) ? t(entry.key, undefined, config.name) : config.name
+}
+
+/**
+ * 块菜单「从当前块朗读到末尾」是否启用（朗读按钮设置里的开关，默认关闭）。
+ * 任一启用中的朗读按钮打开该开关即视为启用。
+ */
+export function isTtsBlockMenuEnabled(): boolean {
+  return currentButtonConfigs.some(btn =>
+    btn.type === 'author-tool'
+    && btn.authorToolSubtype === 'tts'
+    && btn.enabled !== false
+    && btn.ttsBlockMenu === true
+  )
 }
 
 function createButtonElement(config: ButtonConfig): HTMLElement {
@@ -5953,7 +5938,7 @@ export function syncHistoryButtonStates(): void {
   const hideNative = pluginInstance?.mobileFeatureConfig?.hideHistoryButtons !== false
     && pluginInstance?.mobileFeatureConfig?.disableCustomButtons !== true
 
-  document.querySelectorAll<HTMLElement>('[data-custom-button]').forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>('[data-custom-button]').forEach((btn) => {
     const cfg = currentButtonConfigs.find(c => c.id === btn.dataset.customButton)
     if (!cfg || (cfg.builtinId !== 'history-undo' && cfg.builtinId !== 'history-redo')) return
 

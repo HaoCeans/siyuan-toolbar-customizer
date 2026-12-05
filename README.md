@@ -29,7 +29,7 @@
               white-space:nowrap; border:1px solid #E11D48;">
       🐋 License
   </a>
-  <a href="https://ld246.com/article/1773594214158#--%E6%89%93%E8%B5%8F%E6%94%AF%E6%8C%81"
+  <a href="#support-the-project"
       style="display:inline-flex; align-items:center; padding:6px 12px;
               background:#7C3AED; color:#fff; border-radius:999px;
               text-decoration:none; font-size:13px; line-height:1.5;
@@ -294,6 +294,37 @@ A: Re-enable the “💡 First-Time Setup Navigation Hint” toggle in the “4�
 
 # 📌 Changelog
 
+### v4.0.5 — Replace the current tab from previous/next, 1px bottom distance
+
+> 💡 This release focuses on the previous/next document navigation: a new "Replace current tab" switch stops tab pile-up when paging through documents; the bottom-distance slider now steps by 1px and no longer silently fails after saving. The mobile default toolbar also drops the undo/redo buttons.
+
+**① Previous/Next: replace the current tab**
+- New "Replace current tab" switch in the button settings (off by default, keeping the new-tab behavior)
+- When on, clicking previous/next opens the target document in the current tab instead of adding a new one
+- Split panes and pinned tabs are protected; if the target document is already open in another tab of the same bar, it switches there and closes the original tab
+- Read Aloud's "auto-continue to next/previous document" follows the same switch
+
+**② Bottom distance: 1px steps, plus a fix**
+- The "distance from bottom" slider now steps by 1px (0–200px)
+- Fixed the bar staying at the old distance after saving (a persisted value overrode the button setting)
+- Fixed the slider not moving the bar after it had been dragged
+
+**③ Mobile default buttons**
+- The default mobile toolbar no longer includes the "Undo/Redo" buttons — SiYuan already ships them natively, along with tab back/forward
+- Existing configs have these two default buttons removed automatically; you can still add "Undo (mobile document)/Redo (mobile document)" from the button selector
+
+**④ Read Aloud: block-menu entry switch**
+- The "Read Aloud" button settings gain a "Block menu: read from current block to end" switch, off by default
+- When on, the entry appears in the block icon menu / long-press text menu; desktop and mobile each follow their own Read Aloud button config
+
+**⑤ Requirements**
+- Minimum SiYuan version remains v3.8.10
+
+<details>
+  <summary style="font-weight: 600; padding: 6px 0; cursor: pointer;">
+    ⬇️ View version history
+  </summary>
+
 ### v4.0.4 — Read from the current block on mobile, one-tap range locating
 
 > 💡 This release brings "read from the current block" to mobile and adds one-tap locating to the Read Aloud settings: the mobile block menu can now read from the current block to the end, and a new "Locate" button sets the reading range to whatever is currently on screen.
@@ -310,11 +341,6 @@ A: Re-enable the “💡 First-Time Setup Navigation Hint” toggle in the “4�
 
 **③ Requirements**
 - Minimum SiYuan version remains v3.8.10
-
-<details>
-  <summary style="font-weight: 600; padding: 6px 0; cursor: pointer;">
-    ⬇️ View version history
-  </summary>
 
 ### v4.0.3 — Quick Note follows the current document, per-document reading ranges, sturdier Edge for long documents
 
@@ -1958,6 +1984,8 @@ Thank you for your support and feedback; it encourages the author to continue de
 <div align="center">
   <img src="https://raw.githubusercontent.com/HaoCeans/siyuan-toolbar-customizer/main/preview2.png" alt="Preview image" width="300">
 </div>
+
+<a id="support-the-project" name="support-the-project"></a>
 
 # 🧧 Support the Project
 

@@ -20,6 +20,7 @@ import { showConfirmDialog as showConfirmDialogModal } from '../dialog'
 import { showIconPicker as showIconPickerModal } from '../iconPicker'
 import { createDesktopQuickNoteButtonHint } from '../desktopQuickNoteSettings'
 import { createQuickNoteTargetDocIdField } from '../quickNoteDocIdField'
+import { createTtsBlockMenuConfig } from './ttsBlockMenuConfig'
 
 /**
  * 电脑端按钮上下文接口
@@ -1623,7 +1624,7 @@ export function createDesktopButtonItem(
 		    docNavDistSlider.type = 'range'
 		    docNavDistSlider.min = '0'
 		    docNavDistSlider.max = '200'
-		    docNavDistSlider.step = '5'
+		    docNavDistSlider.step = '1'
 		    docNavDistSlider.value = String(button.bottomDistance ?? 80)
 		    docNavDistSlider.style.cssText = 'flex: 1; accent-color: var(--b3-theme-primary);'
 
@@ -1636,7 +1637,11 @@ export function createDesktopButtonItem(
 		      button.bottomDistance = val
 		      docNavDistValue.textContent = val + 'px'
 		      const navBar = document.getElementById('desktop-doc-nav-bar')
-		      if (navBar) navBar.style.bottom = val + 'px'
+		      if (navBar) {
+		        // 拖拽过的导航栏用 top 定位，必须先清掉 top，bottom 才会生效
+		        navBar.style.top = 'auto'
+		        navBar.style.bottom = val + 'px'
+		      }
 		    })
 
 		    docNavDistRow.appendChild(docNavDistSlider)
@@ -1699,11 +1704,43 @@ export function createDesktopButtonItem(
 
 		    docNavConfigDiv.appendChild(docNavDraggableRow)
 		    docNavConfigDiv.appendChild(docNavDraggableHint)
+
+		    const docNavReplaceTabRow = document.createElement('div')
+		    docNavReplaceTabRow.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px;'
+
+		    const docNavReplaceTabLabel = document.createElement('label')
+		    docNavReplaceTabLabel.style.cssText = 'font-size: 13px; font-weight: 500; color: var(--b3-theme-on-background);'
+		    docNavReplaceTabLabel.textContent = t('ui.buttonItems.desktop.123c', undefined, '替换当前页签')
+
+		    const docNavReplaceTabSwitch = document.createElement('input')
+		    docNavReplaceTabSwitch.type = 'checkbox'
+		    docNavReplaceTabSwitch.className = 'b3-switch'
+		    docNavReplaceTabSwitch.checked = button.docNavReplaceTab ?? false
+		    docNavReplaceTabSwitch.onchange = () => {
+		      button.docNavReplaceTab = docNavReplaceTabSwitch.checked
+		    }
+
+		    docNavReplaceTabRow.appendChild(docNavReplaceTabLabel)
+		    docNavReplaceTabRow.appendChild(docNavReplaceTabSwitch)
+
+		    const docNavReplaceTabHint = document.createElement('div')
+		    docNavReplaceTabHint.style.cssText = 'font-size: 12px; color: var(--b3-theme-on-surface); opacity: 0.7;'
+		    docNavReplaceTabHint.textContent = t('ui.buttonItems.desktop.123d', undefined, '开启后点击上一篇/下一篇时，目标文档替换当前页签；关闭时新开页签（默认）')
+
+		    docNavConfigDiv.appendChild(docNavReplaceTabRow)
+		    docNavConfigDiv.appendChild(docNavReplaceTabHint)
 		    authorToolField.appendChild(docNavConfigDiv)
+
+		    // 朗读按钮配置区（块菜单入口开关）
+		    const ttsConfigDiv = createTtsBlockMenuConfig(button)
+		    ttsConfigDiv.id = 'tts-block-menu-config-desktop'
+		    ttsConfigDiv.style.cssText += ' margin-top: 8px; padding: 10px 12px; background: rgba(66, 133, 244, 0.06); border-radius: 6px; border: 1px solid rgba(66, 133, 244, 0.15);'
+		    authorToolField.appendChild(ttsConfigDiv)
 
 	    // 根据当前选择显示/隐藏配置区
     const updateVisibility = () => {
       const subtype = subtypeSelect.value
+      ttsConfigDiv.style.display = subtype === 'tts' ? 'flex' : 'none'
       if (subtype === 'open-doc') {
         docConfigDiv.style.display = 'flex'
         dbConfigDiv.style.display = 'none'
@@ -3280,7 +3317,7 @@ export function populateDesktopEditForm(
 		    docNavDistSlider2.type = 'range'
 		    docNavDistSlider2.min = '0'
 		    docNavDistSlider2.max = '200'
-		    docNavDistSlider2.step = '5'
+		    docNavDistSlider2.step = '1'
 		    docNavDistSlider2.value = String(button.bottomDistance ?? 80)
 		    docNavDistSlider2.style.cssText = 'flex: 1; accent-color: var(--b3-theme-primary);'
 
@@ -3293,7 +3330,11 @@ export function populateDesktopEditForm(
 		      button.bottomDistance = val
 		      docNavDistValue2.textContent = val + 'px'
 		      const navBar = document.getElementById('desktop-doc-nav-bar')
-		      if (navBar) navBar.style.bottom = val + 'px'
+		      if (navBar) {
+		        // 拖拽过的导航栏用 top 定位，必须先清掉 top，bottom 才会生效
+		        navBar.style.top = 'auto'
+		        navBar.style.bottom = val + 'px'
+		      }
 		    })
 
 		    docNavDistRow2.appendChild(docNavDistSlider2)
@@ -3356,11 +3397,43 @@ export function populateDesktopEditForm(
 
 		    docNavConfigDiv2.appendChild(docNavDraggableRow2)
 		    docNavConfigDiv2.appendChild(docNavDraggableHint2)
+
+		    const docNavReplaceTabRow2 = document.createElement('div')
+		    docNavReplaceTabRow2.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px;'
+
+		    const docNavReplaceTabLabel2 = document.createElement('label')
+		    docNavReplaceTabLabel2.style.cssText = 'font-size: 13px; font-weight: 500; color: var(--b3-theme-on-background);'
+		    docNavReplaceTabLabel2.textContent = t('ui.buttonItems.desktop.123c', undefined, '替换当前页签')
+
+		    const docNavReplaceTabSwitch2 = document.createElement('input')
+		    docNavReplaceTabSwitch2.type = 'checkbox'
+		    docNavReplaceTabSwitch2.className = 'b3-switch'
+		    docNavReplaceTabSwitch2.checked = button.docNavReplaceTab ?? false
+		    docNavReplaceTabSwitch2.onchange = () => {
+		      button.docNavReplaceTab = docNavReplaceTabSwitch2.checked
+		    }
+
+		    docNavReplaceTabRow2.appendChild(docNavReplaceTabLabel2)
+		    docNavReplaceTabRow2.appendChild(docNavReplaceTabSwitch2)
+
+		    const docNavReplaceTabHint2 = document.createElement('div')
+		    docNavReplaceTabHint2.style.cssText = 'font-size: 12px; color: var(--b3-theme-on-surface); opacity: 0.7;'
+		    docNavReplaceTabHint2.textContent = t('ui.buttonItems.desktop.123d', undefined, '开启后点击上一篇/下一篇时，目标文档替换当前页签；关闭时新开页签（默认）')
+
+		    docNavConfigDiv2.appendChild(docNavReplaceTabRow2)
+		    docNavConfigDiv2.appendChild(docNavReplaceTabHint2)
 		    authorToolField.appendChild(docNavConfigDiv2)
+
+		    // 朗读按钮配置区（块菜单入口开关）
+		    const ttsConfigDiv2 = createTtsBlockMenuConfig(button)
+		    ttsConfigDiv2.id = 'tts-block-menu-config-desktop-2'
+		    ttsConfigDiv2.style.cssText += ' margin-top: 8px; padding: 10px 12px; background: rgba(66, 133, 244, 0.06); border-radius: 6px; border: 1px solid rgba(66, 133, 244, 0.15);'
+		    authorToolField.appendChild(ttsConfigDiv2)
 
 	    // 根据当前选择显示/隐藏配置区
     const updateVisibility = () => {
       const subtype = subtypeSelect.value
+      ttsConfigDiv2.style.display = subtype === 'tts' ? 'flex' : 'none'
       if (subtype === 'open-doc') {
         docConfigDiv.style.display = 'flex'
         dbConfigDiv.style.display = 'none'

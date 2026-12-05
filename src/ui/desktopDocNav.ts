@@ -28,6 +28,7 @@ interface DocNavContext {
   bottomDistance?: number
   autoHideOnScroll?: boolean
   draggable?: boolean
+  replaceCurrentTab?: boolean
 }
 
 interface DesktopDocNavState {
@@ -49,6 +50,8 @@ let themeModeUnsubscribe: (() => void) | null = null
 let prevDoc: { id: string; title: string } | null = null
 let nextDoc: { id: string; title: string } | null = null
 let isLoading = false
+// 替换当前页签：点击上一篇/下一篇时，新文档占用当前页签，而不是新开一个页签
+let replaceCurrentTab = false
 
 // ===== 滚动隐藏状态 =====
 let hiddenByScroll = false
@@ -145,9 +148,40 @@ async function fetchAdjacentDocs(): Promise<void> {
 }
 
 // ===== 导航到文档 =====
+
+/** 当前页签栏中处于焦点状态的页签头元素（用于「替换当前页签」） */
+function getFocusedTabHeader(): HTMLElement | null {
+  const activeWndTab = document.querySelector<HTMLElement>('.layout__wnd--active .layout-tab-bar .item--focus[data-type="tab-header"]')
+  if (activeWndTab) return activeWndTab
+  // 没有 .layout__wnd--active 时（如焦点在编辑区外）退回主编辑区
+  return document.querySelector<HTMLElement>('.layout__center .layout-tab-bar .item--focus[data-type="tab-header"]')
+}
+
+/**
+ * 替换当前页签：新文档已在同一页签栏中打开后，关闭原来的页签。
+ * 只有新旧页签同属一个页签栏时才关闭，避免误关其它分屏 / 窗口的页签；
+ * 固定页签不关闭（思源的关闭按钮对固定页签是「取消固定」）。
+ */
+function closeReplacedTab(oldTabHead: HTMLElement): void {
+  if (!oldTabHead.isConnected) return
+  if (oldTabHead.classList.contains('item--pin')) {
+    logger.log('[DesktopDocNav] 当前页签已固定，保持新页签打开')
+    return
+  }
+  const focusedHead = getFocusedTabHeader()
+  if (!focusedHead || focusedHead === oldTabHead) return
+  if (focusedHead.parentElement !== oldTabHead.parentElement) return
+  // 走思源页签自带的关闭按钮逻辑（点击 item__close），不直接操作内部布局 API
+  const closeButton = oldTabHead.querySelector<HTMLElement>('.item__close')
+  closeButton?.click()
+}
+
 async function navigateTo(direction: 'prev' | 'next'): Promise<boolean> {
   const target = direction === 'prev' ? prevDoc : nextDoc
   if (!target) return false
+
+  // 替换模式下先记下当前页签，等新文档打开后再关掉它
+  const oldTabHead = replaceCurrentTab ? getFocusedTabHeader() : null
 
   // 立刻清掉 prev/next 防止连点
   prevDoc = null
@@ -161,6 +195,7 @@ async function navigateTo(direction: 'prev' | 'next'): Promise<boolean> {
         id: target.id
       }
     })
+    if (oldTabHead) closeReplacedTab(oldTabHead)
     // 主动刷新：不依赖 switch-protyle 事件（可能延迟或不触发）
     setTimeout(() => fetchAdjacentDocs(), 200)
     return true
@@ -690,12 +725,15 @@ export async function init(context: DocNavContext): Promise<void> {
   await loadState()
 
   // 从 context 恢复底部距离和滚动隐藏开关（按钮配置 > 持久化状态）
-  if (context.bottomDistance !== undefined && currentBottomDistance === 80) {
+  // 注意：只要按钮配置里定义了底部距离就以它为准，不能只在「当前仍是默认 80」时覆盖，
+  // 否则改过距离并重载后，持久化的旧值会把新配置顶掉（表现为设置不生效）。
+  if (context.bottomDistance !== undefined) {
     currentBottomDistance = context.bottomDistance
   }
   if (context.autoHideOnScroll !== undefined) {
     autoHideEnabled = context.autoHideOnScroll
   }
+  replaceCurrentTab = context.replaceCurrentTab === true
 
   if (state.isVisible) {
     createNavBar()
@@ -735,6 +773,7 @@ export function toggleVisibility(config: ButtonConfig): void {
 	    // 从配置读取滚动隐藏开关和底部距离（配置优先，其次持久化状态，最后默认值）
 	    autoHideEnabled = config.autoHideOnScroll ?? false
 	    currentBottomDistance = config.bottomDistance ?? currentBottomDistance
+    replaceCurrentTab = config.docNavReplaceTab ?? false
     hiddenByScroll = false
     lastScrollTopForAutoHide = null
     lastAutoHideToggleAt = 0
@@ -800,6 +839,7 @@ export function cleanup(): void {
   prevDoc = null
   nextDoc = null
   isLoading = false
+  replaceCurrentTab = false
   ctx = null
   state = { isVisible: false }
   autoHideEnabled = false

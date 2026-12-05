@@ -13,7 +13,7 @@
  * 因此路由只认平台，不认入口。
  */
 
-import { pluginInstance } from '../toolbarManager'
+import { pluginInstance, isTtsBlockMenuEnabled } from '../toolbarManager'
 import { t } from '../i18n/runtime'
 import * as Notify from '../notification'
 import { logger } from '../utils/logger'
@@ -40,6 +40,8 @@ export function initTTSBlockMenu(): void {
 
   // 块标菜单（桌面 + 手机端块图标菜单）
   blockIconHandler = (event: any) => {
+    // 开关在「朗读按钮」设置里，默认关闭
+    if (!isTtsBlockMenuEnabled()) return
     const detail = event?.detail
     const blockElements: HTMLElement[] = (detail?.blockElements || []).filter(Boolean)
     if (blockElements.length === 0) return
@@ -62,6 +64,7 @@ export function initTTSBlockMenu(): void {
 
   // 长按文字的操作条（手机端主入口；思源在操作条「插件」按钮里渲染 detail.menu 的项）
   contentMenuHandler = (event: any) => {
+    if (!isTtsBlockMenuEnabled()) return
     const detail = event?.detail
     const menu = detail?.menu
     if (!menu?.addItem) return

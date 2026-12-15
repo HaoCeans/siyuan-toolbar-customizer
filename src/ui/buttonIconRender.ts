@@ -18,6 +18,7 @@ const createSvgElement = (size: number) => {
   svg.setAttribute('width', `${size}`)
   svg.setAttribute('height', `${size}`)
   svg.style.cssText = 'flex-shrink:0;display:block;'
+  svg.style.fill = 'currentColor'
   return svg
 }
 

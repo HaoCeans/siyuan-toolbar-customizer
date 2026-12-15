@@ -2655,6 +2655,8 @@ function createButtonElement(config: ButtonConfig): HTMLElement {
     svg.setAttribute('height', `${config.iconSize}`)
     svg.style.cssText = 'flex-shrink: 0; display: block;'
 
+    svg.style.fill = 'currentColor'
+
     const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
     use.setAttribute('href', `#${renderIcon}`)
     svg.appendChild(use)
@@ -3330,6 +3332,7 @@ function showOverflowToolbar(config: ButtonConfig) {
         svg.setAttribute('width', `${btn.iconSize}`)
         svg.setAttribute('height', `${btn.iconSize}`)
         svg.style.cssText = 'flex-shrink: 0; display: block;'
+        svg.style.fill = 'currentColor'
         const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
         use.setAttribute('href', `#${btn.icon}`)
         svg.appendChild(use)
@@ -3843,6 +3846,7 @@ function showDesktopOverflowToolbar(config: ButtonConfig, clickedButton: HTMLEle
         svg.setAttribute('width', `${btn.iconSize}`)
         svg.setAttribute('height', `${btn.iconSize}`)
         svg.style.cssText = 'flex-shrink: 0; display: block;'
+        svg.style.fill = 'currentColor'
         const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
         use.setAttribute('href', `#${btn.icon}`)
         svg.appendChild(use)
@@ -6033,6 +6037,7 @@ function updateToggleLockIcon(btn: HTMLElement, isLocked: boolean): void {
     svg.setAttribute('width', `${cfg.iconSize}`)
     svg.setAttribute('height', `${cfg.iconSize}`)
     svg.style.cssText = 'flex-shrink: 0; display: block;'
+    svg.style.fill = 'currentColor'
     const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
     use.setAttribute('href', `#${targetIcon}`)
     svg.appendChild(use)

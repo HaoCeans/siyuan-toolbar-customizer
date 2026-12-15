@@ -11,7 +11,7 @@ import { applyFloatPanelBackground, observeSiYuanThemeMode } from '../ui/floatPa
 import * as Notify from '../notification'
 import { showMessage } from 'siyuan'
 import { navigateToAdjacentDoc } from '../ui/mobileDocNav'
-import { getCurrentDocId } from './ttsEngine'
+import { getCurrentDocId, type ParagraphInfo } from './ttsEngine'
 import { buildPreparedTtsCacheKey, hashPreparedTtsContent, type PreparedCacheDescriptor, type PreparedTtsCacheEntry } from './preparedTtsCache'
 import { pluginInstance } from '../toolbarManager'
 import {
@@ -41,8 +41,13 @@ let barThemeUnsub: (() => void) | null = null
 let docChangeUnsub: (() => void) | null = null
 
 type HttpTTSEngine = ReturnType<typeof getHttpTTSEngine>
+type AutoReadAction = 'stop' | 'next' | 'prev' | 'repeat'
 type PrepareProgress = { current: number; total: number; paragraphIndex: number }
-type PreparedHttpTTSEngine = HttpTTSEngine & {
+/** 支持「息屏/后台准备」的引擎（免费 HTTP、硅基流动、Edge 在线） */
+interface PreparedTTSEngine extends TTSController {
+  getParagraphs(): ParagraphInfo[]
+  extractParagraphsAsync(): Promise<number>
+  speak(startParagraph?: number, endParagraph?: number): boolean
   prepareAudio(
     start: number,
     end: number | undefined,
@@ -55,13 +60,15 @@ type PreparedHttpTTSEngine = HttpTTSEngine & {
   clearPreparedCache(cacheKey: string): Promise<boolean>
   hasPreparedAudioFor(cacheKey: string): Promise<boolean>
 }
+/** @deprecated 兼容旧命名 */
+type PreparedHttpTTSEngine = PreparedTTSEngine
 
 let mobilePanelGeneration = 0
 let playbackContinuationGeneration = 0
 
 const SILICON_FLOW_MODEL = SF_TTS_MODEL
 
-function buildPanelDescriptor(engine: HttpTTSEngine, start: number, end: number | undefined, mode: 'free' | 'api', speed: number, speaker: string | number, action: 'stop' | 'next' | 'prev' | 'repeat', trailingText?: string): PreparedCacheDescriptor {
+function buildPanelDescriptor(engine: { getParagraphs(): ParagraphInfo[] }, start: number, end: number | undefined, mode: 'free' | 'api', speed: number, speaker: string | number, action: AutoReadAction, trailingText?: string): PreparedCacheDescriptor {
   const paragraphs = engine.getParagraphs()
   const lastParagraph = Math.max(0, paragraphs.length - 1)
   const resolvedStart = Math.max(0, Math.min(start, lastParagraph))
@@ -87,7 +94,7 @@ function buildPanelDescriptor(engine: HttpTTSEngine, start: number, end: number 
   }
 }
 
-function engineHasPrepared(engine: PreparedHttpTTSEngine, key: string): Promise<boolean> {
+function engineHasPrepared(engine: PreparedTTSEngine, key: string): Promise<boolean> {
   return engine.hasPreparedAudioFor(key)
 }
 
@@ -513,7 +520,12 @@ function renderFreeContent(container: HTMLElement, autoSel?: AppleSelectEl): voi
     engine.setSpeed(speed)
     engine.setSpeaker(4)
     engine.setMode('free')
-    return engine as PreparedHttpTTSEngine
+    return engine as PreparedTTSEngine
+  }, (engine, startP, endP, action) => buildPanelDescriptor(
+    engine, startP, endP, 'free', parseInt(rateSlider.value), 4, action,
+    action === 'stop' ? t('tts.documentReadingCompleteSpeech', undefined, '本文档已经朗读完成') : undefined,
+  ), (engine, continuationGeneration, restart) => {
+    installPlaybackCallbacks(engine as HttpTTSEngine, continuationGeneration, restart)
   })
   container.appendChild(btns.wrap)
 }
@@ -652,7 +664,12 @@ function renderApiContent(container: HTMLElement, autoSel?: AppleSelectEl): void
     engine.setSpeaker(speaker)
     engine.setMode('api', apiKey)
     engine.setDirectFetch(false)
-    return engine as PreparedHttpTTSEngine
+    return engine as PreparedTTSEngine
+  }, (engine, startP, endP, action) => buildPanelDescriptor(
+    engine, startP, endP, 'api', parseFloat(rateSlider.value), speakerSel.value, action,
+    action === 'stop' ? t('tts.documentReadingCompleteSpeech', undefined, '本文档已经朗读完成') : undefined,
+  ), (engine, continuationGeneration, restart) => {
+    installPlaybackCallbacks(engine as HttpTTSEngine, continuationGeneration, restart)
   })
   container.appendChild(btns.wrap)
 }
@@ -755,7 +772,9 @@ function appendPrepareButton(
   container: HTMLElement,
   autoSel: AppleSelectEl | undefined,
   getRange: () => { start: number; end: number },
-  configureEngine: () => PreparedHttpTTSEngine | null,
+  configureEngine: () => PreparedTTSEngine | null,
+  buildDescriptor: (engine: PreparedTTSEngine, start: number, end: number, action: AutoReadAction) => PreparedCacheDescriptor,
+  installCallbacks: (engine: PreparedTTSEngine, continuationGeneration: number, restart: () => Promise<boolean> | boolean | void) => void,
 ): void {
   const prepareRow = document.createElement('div')
   prepareRow.style.cssText = 'display:flex;align-items:center;gap:10px;margin-top:10px'
@@ -790,14 +809,10 @@ function appendPrepareButton(
     for (const control of controls) { if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) control.disabled = locked; else control.style.pointerEvents = locked ? 'none' : '' }
     prepareButton.style.opacity = locked ? '0.65' : '1'
   }
-  const currentDescriptor = (engine: PreparedHttpTTSEngine) => {
+  const currentDescriptor = (engine: PreparedTTSEngine): PreparedCacheDescriptor => {
     const { start, end } = getRange()
-    const action = (autoSel?.value || 'stop') as 'stop' | 'next' | 'prev' | 'repeat'
-    const settings = getTTSSettings()
-    const mode = settings.lastMode === 'api' ? 'api' : 'free'
-    const speed = mode === 'api' ? (settings.apiSpeed ?? 1) : settings.speed
-    const speaker = mode === 'api' ? settings.speaker : 4
-    return buildPanelDescriptor(engine, start, end, mode, speed, speaker, action, action === 'stop' ? t('tts.documentReadingCompleteSpeech', undefined, '本文档已经朗读完成') : undefined)
+    const action = (autoSel?.value || 'stop') as AutoReadAction
+    return buildDescriptor(engine, start, end, action)
   }
   const showIdle = () => {
     preparedEngine = null
@@ -806,7 +821,7 @@ function appendPrepareButton(
     setPreparedButtonStyle(false)
     refresh.style.display = 'none'
   }
-  const showReady = (engine: PreparedHttpTTSEngine, key: string) => {
+  const showReady = (engine: PreparedTTSEngine, key: string) => {
     preparedEngine = engine
     preparedKey = key
     prepareButton.textContent = t('tts.cachedClickToRead', undefined, '已缓存，请点击开始朗读')
@@ -917,12 +932,28 @@ function appendPrepareButton(
         return
       }
       if (await engineHasPrepared(preparedEngine, preparedKey)) {
+        logger.log('[MobileTTS] 播放已准备音频:', {
+          key: preparedKey.slice(0, 8),
+          start: preparedDescriptor.start,
+          end: preparedDescriptor.end,
+          mode: preparedDescriptor.mode,
+        })
         const continuationGeneration = ++playbackContinuationGeneration
-        installPlaybackCallbacks(preparedEngine, continuationGeneration, () => preparedEngine!.speakPrepared(preparedKey))
+        installCallbacks(preparedEngine, continuationGeneration, () => preparedEngine!.speakPrepared(preparedKey))
         createBar(preparedEngine)
         setPlaybackRange(preparedDescriptor.start, preparedDescriptor.end)
-        if (await preparedEngine.speakPrepared(preparedKey)) removeOverlay()
-        else if (continuationGeneration === playbackContinuationGeneration) removeBar()
+        if (await preparedEngine.speakPrepared(preparedKey)) {
+          removeOverlay()
+          return
+        }
+        // 连续音频播放失败时退回逐段合成，避免「点了没反应」
+        if (continuationGeneration !== playbackContinuationGeneration) return
+        logger.warn('[TTS] 准备音频播放失败，回退逐段合成')
+        removeBar()
+        installCallbacks(preparedEngine, continuationGeneration, () => preparedEngine!.speakPrepared(preparedKey))
+        createBar(preparedEngine)
+        preparedEngine.speak(preparedDescriptor.start, preparedDescriptor.end)
+        removeOverlay()
         return
       }
     }

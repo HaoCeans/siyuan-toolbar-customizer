@@ -72,7 +72,7 @@
 - ⑩ **Floating Outline**: A floating outline panel on the left for quickly jumping to headings
 - ⑪ **Previous/Next Document**: Floating navigation bar at the bottom; normal documents follow file-tree order, daily notes continue into the adjacent parent branch at the first/last item
 - ⑫ **Swipe Quick Annotation**: Annotate text with a finger swipe using the 「WhaleQuickannotation」 plugin (activated users can download it with one click)
-- ⑬ **Read Documents Aloud**: Multiple engines — browser speech, a free endpoint, SiliconFlow and Edge Online on desktop; SiliconFlow or the free endpoint on mobile. Supports speed control and current-paragraph highlighting, and on mobile you can pre-render the whole document to keep reading with the screen off or in the background
+- ⑬ **Read Documents Aloud**: Multi-engine TTS: Edge Online / SiliconFlow / free endpoint (browser speech on desktop). Voice and speed, block range selection, paragraph highlight tracking, auto next/repeat after finishing; background playback on mobile
 - ⑭ **One-Click Empty Block Cleanup**: Automatically scan and delete empty paragraphs, headings, and list items in the current document
 - ⑮ **Immersive Reading Mode (Free)**: 🔒 Lock the document to prevent accidental edits and automatically hide the toolbar when swiping up
 - ⑯ **Quick Add Attachments**: Upload any file, rename it, and optionally compress images. ⚠️ Not effective in the note popup
@@ -294,6 +294,34 @@ A: Re-enable the “💡 First-Time Setup Navigation Hint” toggle in the “4�
 
 # 📌 Changelog
 
+### v4.0.6 — SiYuan 3.9.0 block quick-note window buttons, sturdier Edge reading
+
+> 💡 This release mainly fixes the missing minimize/maximize/close buttons in the desktop block-format Quick Note window after updating to SiYuan 3.9.0, and makes the fix self-restore when SiYuan reloads. It also improves Edge online reading and mobile cached reading, and fixes SVG icons that failed to render in some places.
+
+**① SiYuan 3.9.0 compatibility: block Quick Note window buttons**
+- Fixed the minimize/maximize/close buttons disappearing from the desktop block-format Quick Note window after updating to SiYuan 3.9.0, leaving only the pin button
+- Cause: SiYuan decides whether a window has native caption buttons from a process-wide startup flag on Windows; the Quick Note window shares the renderer process with the main window, so it was misdetected as already having native buttons and skipped drawing its own
+- The window now detects missing controls and restores the native-style minimize/maximize/close buttons and the close flow
+- When SiYuan reloads, the Quick Note window reloads too; the patch is now re-installed automatically so the buttons stay
+- Hide the unused “Save as new window layout” button inside the Quick Note window; the top-right now only shows pin / minimize / maximize / close
+
+**② Read Aloud**
+- Edge online reading: a failed paragraph no longer counts toward aborting the whole document; it is skipped and reading continues, and an error is shown only when every paragraph fails
+- Edge online reading: fixed dead WebSocket sessions being reused, which caused subsequent paragraphs to fail; stale sessions are now rebuilt
+- Mobile reading: if playing prepared/cached audio fails, it falls back to per-paragraph synthesis instead of doing nothing
+- Updated the “Read Aloud” feature description in settings (multi-engine, voice/rate, block range, highlight following, auto next/repeat, mobile background reading)
+
+**③ Icon rendering fixes**
+- Added `fill: currentColor` to SVG icons in toolbar buttons, settings, icon/emoji pickers, etc., fixing icons that did not render or did not follow the theme color
+
+**④ Requirements**
+- Minimum SiYuan version remains v3.8.10
+
+<details>
+  <summary style="font-weight: 600; padding: 6px 0; cursor: pointer;">
+    ⬇️ View version history
+  </summary>
+
 ### v4.0.5 — Replace the current tab from previous/next, 1px bottom distance
 
 > 💡 This release focuses on the previous/next document navigation: a new "Replace current tab" switch stops tab pile-up when paging through documents; the bottom-distance slider now steps by 1px and no longer silently fails after saving. The mobile default toolbar also drops the undo/redo buttons.
@@ -319,11 +347,6 @@ A: Re-enable the “💡 First-Time Setup Navigation Hint” toggle in the “4�
 
 **⑤ Requirements**
 - Minimum SiYuan version remains v3.8.10
-
-<details>
-  <summary style="font-weight: 600; padding: 6px 0; cursor: pointer;">
-    ⬇️ View version history
-  </summary>
 
 ### v4.0.4 — Read from the current block on mobile, one-tap range locating
 

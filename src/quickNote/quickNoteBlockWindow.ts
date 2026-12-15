@@ -15,7 +15,8 @@ const ALWAYS_ON_TOP_DEFAULT_KEY = '__qn_block_window_top_default_v1'
 function getQuickNoteTitle(): string {
   return t('quickNote.block.windowTitle', undefined, '⚡ 快捷记事')
 }
-const BASE_HIDE = '.layout-tab-bar,.protyle-title,.protyle-background,.protyle-scroll,#status{display:none!important}'
+// #windowWorkspace：思源为独立窗口插入的「保存为新窗口布局」按钮，记事弹窗用不到
+const BASE_HIDE = '.layout-tab-bar,.protyle-title,.protyle-background,.protyle-scroll,#status,#windowWorkspace{display:none!important}'
 const BREADCRUMB_HIDE = '.protyle-breadcrumb{display:none!important}'
 const BREADCRUMB_SHOW = '.protyle-breadcrumb{margin-top:25px!important}'
 // 第三方「层级导航」插件（og-hierachy-navigate）的面包屑渲染在思源原生 .protyle-breadcrumb 之外，
@@ -188,7 +189,7 @@ export function adoptExistingBlockWindows(): void {
     adoptBlockWindow(windows[0])
     // 插件重载后接管窗口：把运行中的真实置顶状态镜像到本机存储
     saveWindowAlwaysOnTop(windows[0])
-    injectPinHook(windows[0])
+    injectWindowHooks(windows[0])
     for (const w of windows.slice(1)) {
       try {
         saveWindowAlwaysOnTop(w)
@@ -326,11 +327,20 @@ function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS:
   if (hideFloating) hideCSS += FLOATING_RESET
   return {
     hideJS: `(function(){
-      var s=document.createElement('style');s.textContent=${JSON.stringify(hideCSS)};document.head.appendChild(s);
-      var d=document.createElement('div');d.id='qn-drag-handle';d.title=${JSON.stringify(dragWindowTitle)};document.body.appendChild(d);
+      if(!document.getElementById('qn-hide-style')){var s=document.createElement('style');s.id='qn-hide-style';s.textContent=${JSON.stringify(hideCSS)};document.head.appendChild(s);}
+      if(!document.getElementById('qn-drag-handle')){var d=document.createElement('div');d.id='qn-drag-handle';d.title=${JSON.stringify(dragWindowTitle)};document.body.appendChild(d);}
     })()`,
-    titleJS: `(function(){var t=${JSON.stringify(quickNoteTitle)};document.title=t;Object.defineProperty(document,'title',{get:function(){return t},set:function(){return t}})})()`,
-    closeHookJS: `(function(){${FIND_BODY_WYSIWYG_JS}
+    titleJS: `(function(){
+      if(window.__qnTitleLocked)return;
+      window.__qnTitleLocked=true;
+      var t=${JSON.stringify(quickNoteTitle)};
+      document.title=t;
+      try{Object.defineProperty(document,'title',{configurable:true,get:function(){return t},set:function(){return t}})}catch(e){}
+    })()`,
+    closeHookJS: `(function(){
+      if(window.__qnCloseHookInstalled)return;
+      window.__qnCloseHookInstalled=true;
+      ${FIND_BODY_WYSIWYG_JS}
       function forceClose(){
         try{
           // 关闭前同步刷新空/非空标记：500ms 轮询可能还没跑到，父窗口 closed 处理器
@@ -373,13 +383,47 @@ function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS:
           win.destroy();
         }catch(e){try{window.close()}catch(e2){}}
       }
+      // 思源 3.8.11 起用进程级的 process.argv 判断 Windows 原生标题栏覆盖层
+      // （app/electron/window/windowControlsOverlay.ts 给主窗口追加 --siyuan-window-controls-overlay）。
+      // 思源启动时开启了 --process-per-site：同源窗口共享渲染进程，本弹窗虽然是无边框、
+      // 没有原生覆盖层，也会读到主窗口的命令行参数，被误判为覆盖层 → 只插入一个不可见的
+      // 占位符，不再绘制最小化/最大化/关闭按钮，右上角就只剩置顶按钮。
+      // 这里在确认走了覆盖层分支但按钮缺失时，按思源原生结构补一套并接管点击。
+      function addMissingControls(){
+        try{
+          if(document.getElementById('closeWindow'))return true;
+          var bar=document.querySelector('.toolbar__window');
+          if(!bar)return false;
+          var overlay=document.documentElement.classList.contains('window-controls-overlay')||
+            !!bar.querySelector('.window-controls-overlay__placeholder');
+          // 非覆盖层分支思源会自己插入按钮（同一同步流程内完成），不能抢先添加造成重复
+          if(!overlay)return false;
+          if(bar.__qnControlsAdded)return false;
+          var L=(window.siyuan&&window.siyuan.languages)||{};
+          bar.insertAdjacentHTML('beforeend',
+            '<div class="toolbar__item ariaLabel toolbar__item--win" aria-label="'+(L.min||'Minimize')+'" id="minWindow"><svg><use xlink:href="#iconMin"></use></svg></div>'+
+            '<div class="toolbar__item ariaLabel toolbar__item--win" aria-label="'+(L.max||'Maximize')+'" id="maxWindow"><svg><use xlink:href="#iconMax"></use></svg></div>'+
+            '<div class="toolbar__item ariaLabel toolbar__item--win" aria-label="'+(L.restore||'Restore')+'" id="restoreWindow"><svg><use xlink:href="#iconRestore"></use></svg></div>'+
+            '<div class="toolbar__item ariaLabel toolbar__item--close" aria-label="'+(L.close||'Close')+'" id="closeWindow"><svg><use xlink:href="#iconClose"></use></svg></div>');
+          bar.__qnControlsAdded=true;
+          var ipc=require('electron').ipcRenderer;
+          var min=bar.querySelector('#minWindow'),max=bar.querySelector('#maxWindow'),restore=bar.querySelector('#restoreWindow');
+          if(min)min.addEventListener('click',function(){ipc.send('siyuan-cmd','minimize')});
+          if(max)max.addEventListener('click',function(){ipc.send('siyuan-cmd','maximize')});
+          if(restore)restore.addEventListener('click',function(){ipc.send('siyuan-cmd','restore')});
+          return true;
+        }catch(e){return false}
+      }
       function hookCloseBtn(){
         var btn=document.getElementById('closeWindow');
         if(!btn)return false;
         btn.onclick=function(e){e.stopPropagation();e.preventDefault();forceClose();return false};
         return true;
       }
-      if(!hookCloseBtn()){var t=setInterval(function(){if(hookCloseBtn())clearInterval(t)},300);setTimeout(function(){clearInterval(t)},5000)}
+      function ensureControls(){addMissingControls();return hookCloseBtn()}
+      // 思源初始化要等配置、语言和插件加载完，弹窗里插件多时可能超过 5 秒；
+      // 轮询到按钮就位即停，最长等 60 秒。
+      if(!ensureControls()){var t=setInterval(function(){if(ensureControls())clearInterval(t)},300);setTimeout(function(){clearInterval(t)},60000)}
       window.addEventListener('beforeunload',function(){
         try{
           var body=__qnBodyWysiwyg();
@@ -400,6 +444,8 @@ function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS:
     })()`,
     // 镜像思源原生 #pinWindow 的状态：不替换原生 handler，只在其执行后记录用户选择
     pinHookJS: `(function(){
+      if(window.__qnPinHookInstalled)return;
+      window.__qnPinHookInstalled=true;
       var KEY='${ALWAYS_ON_TOP_KEY}';
       function hook(){
         var btn=document.getElementById('pinWindow');
@@ -439,6 +485,8 @@ function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS:
     // 用 localStorage 当前值作为真源（而非 window 变量缓存）：隐藏超时销毁窗口时
     // 父窗口会 removeItem 清空，若用变量缓存会与 localStorage 脱节，可能误删非空块。
     pollJS: `(function(){${FIND_BODY_WYSIWYG_JS}
+      // 重载后重新注入时清掉旧定时器，避免重复轮询
+      if(window.__qnPollTimer){clearInterval(window.__qnPollTimer);window.__qnPollTimer=null}
       window.__qnPollTimer=setInterval(function(){
         var w=__qnBodyWysiwyg();
         // 编辑器重渲染期间可能短暂取不到正文，此时不能判为空：否则会把非空草稿标记成空并被清理删除
@@ -448,6 +496,8 @@ function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS:
       },500)
     })()`,
     hideFloatingJS: `(function(){
+      if(window.__qnHideFloatingInstalled)return;
+      window.__qnHideFloatingInstalled=true;
       var el=document.querySelector('.protyle-breadcrumb');
       if(el){el.style.setProperty('display','none','important');return;}
       var obs=new MutationObserver(function(){
@@ -463,6 +513,8 @@ function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS:
     // 用持续 MutationObserver + 100ms 防抖兜底 CSS：observer 只建一个（__qnHideBreadcrumbObserver 复用），
     // 窗口销毁时随渲染进程自然终止，无需显式清理。
     hideBreadcrumbJS: `(function(){
+      if(window.__qnHideBreadcrumbInstalled)return;
+      window.__qnHideBreadcrumbInstalled=true;
       function hide(){
         var els=document.querySelectorAll('[class*="og-hierachy-navigate"]');
         for(var i=0;i<els.length;i++){els[i].style.setProperty('display','none','important')}
@@ -545,11 +597,56 @@ function _injectScripts(win: any, scripts: { hideJS: string; titleJS: string; cl
   }
 }
 
-/** 给已存在/接管的窗口补装置顶按钮监听（脚本内部用 __qnPinHooked 保证幂等） */
-function injectPinHook(win: any): void {
+/** 给已存在/接管的窗口补注入全部钩子（脚本内部均有幂等保护） */
+function injectWindowHooks(win: any): void {
   try {
-    const result = win?.webContents?.executeJavaScript(_getInjectionScripts().pinHookJS)
-    result?.catch?.(() => {})
+    _injectScripts(win, _getInjectionScripts(), false)
+    win?.webContents?.executeJavaScript?.(_getHashFixJS())?.catch?.(() => {})
+  } catch { /* ignore */ }
+}
+
+/**
+ * 弹窗页内自恢复：思源重载会把 reloadui 广播给所有 main 类型窗口（包括记事弹窗），
+ * 弹窗 window.html 整页重载后父窗口之前通过 executeJavaScript 注入的脚本全部丢失，
+ * 需要由弹窗里加载的本插件实例在 onLayoutReady 时重新安装一遍。
+ * 判断当前窗口是否为本插件的块记事弹窗，避免误伤其他插件的独立窗口。
+ */
+function isCurrentWindowQuickNoteBlockWindow(): boolean {
+  try {
+    const url = new URL(window.location.href)
+    if (!url.pathname.endsWith('/window.html')) return false
+    if (url.searchParams.get('qn') === '1') return true
+    const rawJSON = url.searchParams.get('json')
+    if (!rawJSON) return false
+    const tabs = JSON.parse(rawJSON)
+    if (!Array.isArray(tabs)) return false
+    return tabs.some((tab: any) =>
+      tab?.pin === true
+      && Array.isArray(tab?.children?.action) && tab.children.action.includes('cb-get-focus')
+      && typeof tab?.title === 'string' && tab.title.includes('⚡'))
+  } catch {
+    return false
+  }
+}
+
+export function ensureQuickNoteBlockWindowHooks(): void {
+  if (!isCurrentWindowQuickNoteBlockWindow()) return
+  if ((window as any).__qnBlockHooksInstalled) return
+  ;(window as any).__qnBlockHooksInstalled = true
+  try {
+    const scripts = _getInjectionScripts()
+    const req = (window as any).require || (typeof require === 'function' ? require : undefined)
+    const run = (code: string): void => {
+      try { new Function('require', code)(req) } catch (e) { logger.error('[QN-HOOK] inject failed:', e) }
+    }
+    run(scripts.hideJS)
+    run(scripts.titleJS)
+    run(scripts.closeHookJS)
+    run(scripts.pinHookJS)
+    run(scripts.pollJS)
+    run(scripts.hideFloatingJS)
+    run(scripts.hideBreadcrumbJS)
+    run(_getHashFixJS())
   } catch { /* ignore */ }
 }
 
@@ -632,6 +729,9 @@ function createOneWindow(blockId: string): boolean {
     const scripts = _getInjectionScripts()
     win.webContents.on('dom-ready', () => {
       win.webContents.executeJavaScript(scripts.hideJS).catch(()=>{})
+      // 尽早注入窗口控制补丁：思源重载（reloadui 广播）会让弹窗整页重载，
+      // 重载后 .toolbar__window 又只剩占位符，需要重新轮询补回最小化/最大化/关闭按钮
+      win.webContents.executeJavaScript(scripts.closeHookJS).catch(()=>{})
       // 尽早注入隐藏第三方层级导航面包屑的脚本（dom-ready 时该插件可能尚未初始化，靠 observer 兜底）
       win.webContents.executeJavaScript(scripts.hideBreadcrumbJS).catch(()=>{})
       // 尽早注入 hash 修复，赶在 SiYuan 内部路由设置 hash 之前
@@ -641,8 +741,12 @@ function createOneWindow(blockId: string): boolean {
         logger.error('[QN-HASH] dom-ready: HASH_FIX_JS 注入失败', e)
       })
     })
-    win.webContents.once('did-finish-load', () => {
-      _injectScripts(win, scripts, true)
+    // 首次加载需要 show/focus；重载（reloadui 广播、插件重载）后只补注入脚本，不再抢焦点
+    let firstLoad = true
+    win.webContents.on('did-finish-load', () => {
+      const show = firstLoad
+      firstLoad = false
+      _injectScripts(win, _getInjectionScripts(), show)
     })
     // 主进程侧兜底：hash 一变化就清空。隐藏窗口的渲染进程定时器会被节流，
     // 而 executeJavaScript 仍会执行，避免主窗口点击文档时被路由到这里
@@ -710,7 +814,7 @@ export async function toggleDesktopQuickNoteBlockWindow(isFromButton = false): P
     adoptBlockWindow(existing)
     // 镜像当前窗口的真实置顶状态，避免重载后与上次保存值不一致
     saveWindowAlwaysOnTop(existing)
-    injectPinHook(existing)
+    injectWindowHooks(existing)
     try {
       if (typeof existing.isVisible === 'function' && existing.isVisible()) {
         // 弹窗在后台（被其他窗口挡住）→ 拉到前台，不隐藏

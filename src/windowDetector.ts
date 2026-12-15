@@ -1432,7 +1432,8 @@ function createClonedButton(buttonConfig: any, originalBtn: HTMLElement | null, 
       svg.setAttribute('width', `${buttonConfig.iconSize || 16}`);
       svg.setAttribute('height', `${buttonConfig.iconSize || 16}`);
       svg.style.cssText = 'flex-shrink: 0; display: block;';
-      
+      svg.style.fill = 'currentColor';
+
       const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
       use.setAttribute('href', `#${buttonConfig.icon}`);
       svg.appendChild(use);

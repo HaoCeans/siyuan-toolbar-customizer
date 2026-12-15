@@ -84,7 +84,7 @@ import {
   handleQuickNoteFloatCommand,
   isQuickNoteFloatSaveFromButton,
 } from './quickNote/quickNoteFloatWindow'
-import { destroyDesktopQuickNoteBlockWindow, adoptExistingBlockWindows, cleanupBlockWindowResidue } from './quickNote/quickNoteBlockWindow'
+import { destroyDesktopQuickNoteBlockWindow, adoptExistingBlockWindows, cleanupBlockWindowResidue, ensureQuickNoteBlockWindowHooks } from './quickNote/quickNoteBlockWindow'
 import { cleanupImagePicker } from './quickNote/imageInsert'
 
 // 导入 StressThreshold 清理函数
@@ -1031,6 +1031,9 @@ export default class ToolbarCustomizer extends Plugin {
     if (!this.isInWindow) {
       installWindowRouteDiagnostics()
     }
+    // 记事弹窗页内自恢复：思源重载会让弹窗整页重载，父窗口注入的脚本全部丢失；
+    // 弹窗里也会加载本插件，这里重新安装隐藏样式、窗口按钮补丁、空状态轮询与 hash 修复。
+    ensureQuickNoteBlockWindowHooks()
     this.cleanupOrphanDraftBlocks()
     adoptExistingBlockWindows()  // 接管插件重载后仍在运行的记事弹窗，避免误当残留销毁
     this.initPluginFunctions()  // initPluginFunctions 是 async，不阻塞后续代码

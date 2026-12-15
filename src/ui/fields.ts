@@ -31,7 +31,7 @@ export function updateIconDisplay(element: HTMLElement, iconValue: string): void
     }
   } else if (iconValue.startsWith('icon')) {
     // 思源内置图标
-    element.innerHTML = `<svg class="b3-svg" style="width: 16px; height: 16px;"><use xlink:href="#${iconValue}"></use></svg>`
+    element.innerHTML = `<svg class="b3-svg" style="width: 16px; height: 16px; fill: currentColor;"><use xlink:href="#${iconValue}"></use></svg>`
   } else if (/\.(png|jpg|jpeg|gif|svg)$/i.test(iconValue)) {
     // 图片路径（自定义图标）
     // 使用绝对路径，思源插件资源路径格式

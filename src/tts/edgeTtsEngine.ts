@@ -326,10 +326,6 @@ export function isSupportedEdgeVoice(name: string): boolean {
 const EDGE_TTS_URL = 'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1'
 const TRUSTED_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4'
 
-// 连续多少段失败后判定为系统性故障并中止，避免整篇被静默跳过。
-// 移动数据/弱网下 WS 连接很脆弱，阈值放宽，让偶发波动有机会恢复。
-const MAX_CONSECUTIVE_FAILURES = 6
-
 // 同一段文本最多合成几次（含首次）。移动数据下首次连接经常失败，多给几次机会。
 const EDGE_MAX_ATTEMPTS = 4
 // 重试间隔（毫秒），按尝试次数递增
@@ -473,7 +469,8 @@ export class EdgeTTSEngine {
   // 兼容旧逻辑（停止时清空）
   private activeSockets = new Set<any>()
   private prefetch: { index: number; generation: number; promise: Promise<ArrayBuffer> } | null = null
-  private consecutiveFailures = 0
+  /** 本次朗读成功播出的段落数（用于区分「全部失败」和「读完」） */
+  private successCount = 0
   // 重复朗读时复用本段已合成的音频，避免每重复一次都重新联网合成
   private repeatAudio: { index: number; generation: number; data: ArrayBuffer } | null = null
 
@@ -574,7 +571,7 @@ export class EdgeTTSEngine {
     this.stop()
     this.stopped = false
     const generation = ++this.operationGeneration
-    this.consecutiveFailures = 0
+    this.successCount = 0
     // 每次开始播放都重新读取设置
     this._defaultRepeat = getRepeatCountSetting()
     this._repeatRemaining = this._defaultRepeat
@@ -589,6 +586,15 @@ export class EdgeTTSEngine {
     ensureHighlightStyle()
     // 倒序从范围末尾开始读
     this.currentIndex = this._direction === 'backward' ? this.endParagraphIndex : start
+    edgeLog('speak-start', {
+      total: this.paragraphs.length,
+      start,
+      end: this.endParagraphIndex,
+      direction: this._direction,
+      voice: this.voice,
+      rate: this.rate,
+      repeat: this._defaultRepeat,
+    })
     this.playCurrentParagraph(generation)
     return true
   }
@@ -621,6 +627,13 @@ export class EdgeTTSEngine {
   }
 
   stop(): void {
+    edgeLog('stop', {
+      currentIndex: this.currentIndex,
+      end: this.endParagraphIndex,
+      state: this.state,
+      pending: this.edgePending.size,
+      successCount: this.successCount,
+    })
     this.stopped = true
     this.operationGeneration++
     this.abortActiveSockets()
@@ -749,17 +762,34 @@ export class EdgeTTSEngine {
       ? this.currentIndex < this.startParagraphIndex || this.currentIndex >= this.paragraphs.length
       : this.currentIndex > this.endParagraphIndex || this.currentIndex >= this.paragraphs.length
     if (outOfRange) {
+      edgeLog('finish', {
+        successCount: this.successCount,
+        start: this.startParagraphIndex,
+        end: this.endParagraphIndex,
+      })
       this.clearHighlight()
       this.state = 'idle'
       this.currentIndex = -1
       this.notify()
-      this.onFinish?.()
+      // 与免费/硅基流动一致：整篇一段都没播出来才报错；只要成功过就按读完处理
+      if (this.successCount === 0 && this.endParagraphIndex >= this.startParagraphIndex) {
+        this.onError?.('所有段落朗读均失败，请检查网络连接或朗读设置')
+      } else {
+        this.onFinish?.()
+      }
       return
     }
 
     const para = this.paragraphs[this.currentIndex]
     const index = this.currentIndex
     this.state = 'loading'
+    edgeLog('paragraph-start', {
+      index,
+      total: this.paragraphs.length,
+      end: this.endParagraphIndex,
+      textLength: para.text.length,
+      preview: sanitizeSpeechText(para.text).slice(0, 30),
+    })
     // 切文档后旧元素可能已脱离 DOM：按 node-id 重新解析
     this.applyHighlight(resolveParagraphElement(para))
     this.notify()
@@ -778,15 +808,23 @@ export class EdgeTTSEngine {
     let playedAudio: ArrayBuffer | null = null
     audioPromise
       .then(audioData => {
-        if (this.stopped || generation !== this.operationGeneration) return
+        if (this.stopped || generation !== this.operationGeneration) {
+          edgeLog('abort-before-play', { index, stopped: this.stopped, generation, current: this.operationGeneration })
+          return
+        }
         playedAudio = audioData
+        edgeLog('synthesize-ok', { index, bytes: audioData.byteLength })
         // 在当前段落开始播放前就启动下一段合成，把合成耗时与播放重叠
         this.prefetchNext(index, generation)
         return this.playAudioData(audioData, generation)
       })
       .then(() => {
-        if (this.stopped || generation !== this.operationGeneration) return
-        this.consecutiveFailures = 0
+        if (this.stopped || generation !== this.operationGeneration) {
+          edgeLog('abort-after-play', { index, stopped: this.stopped, generation, current: this.operationGeneration })
+          return
+        }
+        edgeLog('played', { index })
+        this.successCount++
         // 重复朗读：本块还有剩余次数时停在原地重读，否则进入下一块
         if (this.consumeRepeatForCurrentBlock()) {
           if (playedAudio) this.repeatAudio = { index, generation, data: playedAudio }
@@ -799,8 +837,8 @@ export class EdgeTTSEngine {
       .catch(err => {
         if (this.stopped || generation !== this.operationGeneration) return
         const msg = err instanceof Error ? err.message : String(err)
-        // 与浏览器朗读引擎一致：单段失败只记录并继续下一段，不中断整篇朗读，
-        // 否则永远走不到「本文档已经朗读完成」的尾声提示。
+        // 与免费/硅基流动一致：单段失败只记录并跳过，不因连续失败中断整篇朗读，
+        // 否则某个特殊段落（链接、长文本、网络抖动）会把后面的内容全部吞掉。
         const skippable = (err as Error & { skippable?: boolean }).skippable === true
         edgeWarn('paragraph-skipped', {
           paragraphIndex: index,
@@ -812,11 +850,6 @@ export class EdgeTTSEngine {
           skippable,
           message: msg,
         })
-        if (!skippable && ++this.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-          this.onError?.(`Edge 在线朗读失败：${msg}`)
-          this.stop()
-          return
-        }
         // 出错跳段时回到默认次数，避免把当前块次数带到下一个块
         this._repeatRemaining = this._defaultRepeat
         this.currentIndex += this.directionStep()
@@ -845,6 +878,13 @@ export class EdgeTTSEngine {
 
     const promise = this.synthesize(text, generation)
     // 预取失败不影响当前播放：等到该段真正播放时会重新合成
+    promise.then(
+      audio => edgeLog('prefetch-ok', { index: nextIndex, bytes: audio.byteLength }),
+      error => edgeLog('prefetch-fail', {
+        index: nextIndex,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    )
     promise.catch(() => {})
     this.prefetch = { index: nextIndex, generation, promise }
   }
@@ -906,14 +946,15 @@ export class EdgeTTSEngine {
   /** 复用同一条 WebSocket：只有连接不存在或已关闭时才重新握手；返回真正可用的 ws */
   private async ensureEdgeSession(generation: number): Promise<any> {
     const existing = this.edgeSession
-    if (existing && !existing.closed) {
-      try {
-        await existing.opened
-      } catch (error) {
-        throw error
-      }
+    // readyState: 2 = CLOSING, 3 = CLOSED；有的传输层（NodeWS）没有该字段，按可用处理
+    const wsState = existing?.ws?.readyState
+    const usable = Boolean(existing) && !existing!.closed && wsState !== 2 && wsState !== 3
+    if (existing && usable) {
+      await existing.opened
       return existing.ws
     }
+    // 服务端已关闭但 onclose 还没回调时，主动丢弃旧会话，避免继续在死连接上重试
+    if (existing) this.closeEdgeSession('连接已失效，重建会话')
     if (generation !== this.operationGeneration || this.stopped) {
       return Promise.reject(new Error('operation cancelled'))
     }
@@ -991,6 +1032,12 @@ export class EdgeTTSEngine {
       if (session.openTimer) { clearTimeout(session.openTimer); session.openTimer = null }
       this.activeSockets.delete(ws)
       if (this.edgeSession === session) this.edgeSession = null
+      edgeLog('session-close', {
+        currentIndex: this.currentIndex,
+        pending: this.edgePending.size,
+        stopped: this.stopped,
+        transport: lastEdgeTransport,
+      })
       const hint = lastEdgeTransport === 'kernel-proxy'
         ? '（手机端经内核代理连接：请确认已用管理员权限访问；反向代理需保留 Host 并透传 WebSocket）'
         : ''
@@ -1010,6 +1057,7 @@ export class EdgeTTSEngine {
   private closeEdgeSession(reason: string): void {
     const session = this.edgeSession
     this.edgeSession = null
+    edgeLog('session-close-request', { reason, currentIndex: this.currentIndex, pending: this.edgePending.size })
     if (session) {
       session.closed = true
       if (session.openTimer) { clearTimeout(session.openTimer); session.openTimer = null }
@@ -1144,6 +1192,7 @@ export class EdgeTTSEngine {
     this.blobUrl = URL.createObjectURL(blob)
     this.audioEl.src = this.blobUrl
     this.audioEl.load()
+    edgeLog('playback-start', { bytes: audioData.byteLength, index: this.currentIndex })
 
     this.state = 'playing'
     this.notify()
@@ -1159,7 +1208,10 @@ export class EdgeTTSEngine {
         if (error) reject(error)
         else resolve()
       }
-      audio.onended = () => finish()
+      audio.onended = () => {
+        edgeLog('playback-end', { index: this.currentIndex, duration: Number(audio.duration.toFixed(2)) })
+        finish()
+      }
       audio.onerror = () => {
         const mediaError = audio.error
         edgeWarn('playback', { audioByteCount: audioData.byteLength, mediaErrorCode: mediaError?.code ?? 0, mediaErrorMessage: mediaError?.message || 'unknown' })
@@ -1180,6 +1232,8 @@ export class EdgeTTSEngine {
     this.audioEl.pause()
     this.audioEl.onended = null
     this.audioEl.onerror = null
+    this.audioEl.onplay = null
+    this.audioEl.ontimeupdate = null
     this.audioEl.removeAttribute('src')
     if (this.blobUrl) {
       try { URL.revokeObjectURL(this.blobUrl) } catch {}

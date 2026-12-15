@@ -116,7 +116,7 @@ export function showIconPicker(options: IconPickerOptions): void {
 
   const closeBtn = document.createElement('button')
   closeBtn.className = 'b3-button b3-button--icon'
-  closeBtn.innerHTML = '<svg style="width: 16px; height: 16px;"><use xlink:href="#iconClose"></use></svg>'
+  closeBtn.innerHTML = '<svg style="width: 16px; height: 16px; fill: currentColor;"><use xlink:href="#iconClose"></use></svg>'
   closeBtn.onclick = () => document.body.removeChild(dialog)
   header.appendChild(closeBtn)
 

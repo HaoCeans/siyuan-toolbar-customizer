@@ -4162,6 +4162,7 @@ export function createMobileSettingLayout(
             svg.setAttribute('width', '16');
             svg.setAttribute('height', '16');
             svg.style.cssText = 'display: block;';
+            svg.style.fill = 'currentColor';
             const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
             use.setAttribute('href', `#${btn.icon}`);
             svg.appendChild(use);
@@ -4884,7 +4885,7 @@ export function createMobileSettingLayout(
       `
       container.innerHTML = t("settings.mobile.327", undefined, "\n        <div style=\"font-size: 14px; color: var(--b3-theme-primary); margin-bottom: 12px; font-weight: 600;\">🐋 鲸鱼定制工具箱功能列表（17项）</div>\n        <div style=\"font-size: 12px; color: var(--b3-theme-on-surface); margin-bottom: 12px; line-height: 1.6;\">激活后即可使用以下高级功能，让你的思源笔记效率翻倍：</div>\n      ")
 
-	      const rowTr = (num: string, name: string, desc: string): string => `<tr>
+	      const rowTr = (num: string, name: string, desc: string, highlight = false): string => `<tr${highlight ? ' style="background:linear-gradient(90deg, rgba(245,158,11,0.16), rgba(245,158,11,0.02));"' : ''}>
           <td style="padding:10px;font-weight:500;"><span style="color:var(--b3-theme-primary);margin-right:4px;">${num}</span>${name}</td>
           <td style="padding:10px;color:var(--b3-theme-on-surface);font-size:12px;">${desc}</td>
         </tr>`
@@ -4904,7 +4905,7 @@ export function createMobileSettingLayout(
         rowTr('⑩', t("settings.mobile.349", undefined, "手机端悬浮大纲"), t("settings.mobile.350", undefined, "左侧悬浮大纲面板，标题快速跳转，实时跟踪当前位置，阅读长文必备")),
         rowTr('⑪', t("settings.mobile.351", undefined, "手机端前一篇/后一篇文档"), t("settings.mobile.352", undefined, "底部悬浮导航栏，普通文档按文件树顺序翻页；日记文档在目录第一条/最后一条时可跨父目录继续翻页，阅读更流畅")),
 		        rowTr('⑫', t("settings.mobile.353", undefined, "滑动快速批注<br><span style=\"color:#10b981;font-size:11px;\">免费</span>"), t("settings.mobile.354", undefined, "完美联动「鲸鱼快速批注」插件（独立插件），请先在电脑端插件市场搜索「鲸鱼快速批注」进行下载，安装后同步到手机端")),
-        rowTr('⑬', t("settings.mobile.355", undefined, "文档朗读"), t("settings.mobile.356", undefined, "使用浏览器语音合成朗读当前文档，支持语速调节、段落高亮")),
+        rowTr('⑬', t("settings.mobile.355", undefined, "文档朗读"), t("settings.mobile.356", undefined, "多引擎朗读：Edge 在线 / 硅基流动 / 免费接口（电脑端浏览器语音）。支持音色语速、选择块范围、段落高亮跟随、完成后自动下一篇/重复；手机端可挂后台朗读"), true),
         rowTr('⑭', t("settings.mobile.357", undefined, "一键清理空块"), t("settings.mobile.358", undefined, "自动扫描并删除文档中空块（无文本段落/标题/列表项），预览确认后批量删除")),
         rowTr('⑮', t("settings.mobile.359", undefined, "沉浸阅读模式<br><span style=\"color:#10b981;font-size:11px;\">免费</span>"), t("settings.mobile.360", undefined, "🔒一键锁定文档防误编辑，锁定/解锁图标可自定义")),
         rowTr('⑯', t("settings.mobile.361", undefined, "快速添加附件"), t("settings.mobile.362", undefined, "📎选择任意文件上传，可自定义名称，图片支持压缩；有光标插光标处，无光标追加日记（记事弹窗中不生效）")),

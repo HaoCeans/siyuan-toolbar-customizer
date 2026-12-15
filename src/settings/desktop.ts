@@ -1200,14 +1200,14 @@ export function createDesktopSettingLayout(
         rowTr('⑩', t("settings.desktop.96", undefined, "悬浮大纲"), t("settings.desktop.97", undefined, "左侧悬浮大纲面板，标题快速跳转，阅读长文必备")),
         rowTr('⑪', t("settings.desktop.98", undefined, "前一篇/后一篇文档"), t("settings.desktop.99", undefined, "底部悬浮导航栏，普通文档按文件树顺序；日记文档在目录第一条/最后一条时可跨父目录继续翻页")),
 		        rowTr('⑫', t("settings.desktop.100", undefined, "滑动快速批注<br><span style=\"color:#10b981;font-size:11px;\">免费</span>"), t("settings.desktop.101", undefined, "完美联动「鲸鱼快速批注」插件（独立插件），在插件市场搜索「鲸鱼快速批注」即可安装使用")),
-        rowTr('⑬', t("settings.desktop.102", undefined, "文档朗读"), t("settings.desktop.103", undefined, "使用浏览器语音合成朗读当前文档，支持语速调节、段落高亮")),
+        rowTr('⑬', t("settings.desktop.102", undefined, "文档朗读"), t("settings.desktop.103", undefined, "多引擎朗读：Edge 在线 / 硅基流动 / 免费接口（电脑端浏览器语音）。支持音色语速、选择块范围、段落高亮跟随、完成后自动下一篇/重复；手机端可挂后台朗读"), true),
         rowTr('⑭', t("settings.desktop.104", undefined, "一键清理空块"), t("settings.desktop.105", undefined, "自动扫描并删除文档中空块（无文本段落/标题/列表项），预览确认后批量删除")),
         rowTr('⑮', t("settings.desktop.106", undefined, "沉浸阅读模式<br><span style=\"color:#10b981;font-size:11px;\">免费</span>"), t("settings.desktop.107", undefined, "🔒一键锁定文档防误编辑，锁定/解锁图标可自定义")),
         rowTr('⑯', t("settings.desktop.108", undefined, "快速添加附件"), t("settings.desktop.109", undefined, "📎选择任意文件上传，可自定义名称，图片支持压缩；有光标插光标处，无光标追加日记（记事弹窗中不生效）")),
       ]
 
-      function rowTr(num: string, name: string, desc: string): string {
-        return `<tr>
+      function rowTr(num: string, name: string, desc: string, highlight = false): string {
+        return `<tr${highlight ? ' style="background:linear-gradient(90deg, rgba(245,158,11,0.16), rgba(245,158,11,0.02));"' : ''}>
           <td style="padding:10px 4px;text-align:center;color:var(--b3-theme-primary);font-weight:500;">${num}</td>
           <td style="padding:10px;font-weight:500;">${name}</td>
           <td style="padding:10px;color:var(--b3-theme-on-surface);font-size:12px;">${desc}</td>

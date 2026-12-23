@@ -25,6 +25,8 @@ export interface QuickNoteInputHandle {
   hasDraftContent?: () => Promise<boolean>
   /** 块格式：从内核重新加载草稿内容（取消时把其他设备的修改显示到弹窗） */
   reloadDraft?: () => Promise<void>
+  /** 图片记事模板：获取当前输入内容（纯文本原样返回，块模式转 Markdown） */
+  getEditableContent?: () => Promise<string>
 }
 
 export interface QuickNoteSaveTarget {
@@ -158,6 +160,7 @@ function createPlainInputHandle(options: QuickNoteInputAreaOptions): QuickNoteIn
       if (!markdown) return null
       return { format: 'plain', markdown }
     },
+    getEditableContent: async () => textarea.value.trim(),
     clearAfterSave: () => {
       textarea.value = ''
     },

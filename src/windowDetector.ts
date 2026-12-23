@@ -24,12 +24,14 @@ import {
   shouldUseDesktopQuickNoteBlockWindow,
   toggleDesktopQuickNoteBlockWindow,
   getQuickNoteBlockWindowTarget,
+  getQuickNoteBlockDraftBlockId,
   isQuickNoteBlockWindowOpen,
 } from './quickNote/quickNoteBlockWindow';
 import { resolveQuickNoteTargetConfig, type QuickNoteTargetConfig } from './quickNote/targetConfig';
 import { createQuoteOverlay } from './quickNote/quoteOverlay';
-import { pickAndInsertImages, installImagePasteHandler, preSaveBlockCursor, clearPreSavedBlockCursor } from './quickNote/imageInsert';
-import { fetchSyncPost } from 'siyuan';
+import { pickAndInsertImages, installImagePasteHandler, preSaveBlockCursor, clearPreSavedBlockCursor, hasQuickNoteBlockCursor } from './quickNote/imageInsert';
+import { pickSingleImageFile, runImagePromptImportWithFile } from './quickNote/imageImport';
+import { fetchSyncPost, showMessage } from 'siyuan';
 import { lucideToSvg } from './utils/lucideHelper';
 
 export type QuickNoteOpenSource = 'auto' | 'button' | 'globalHotkey';
@@ -57,6 +59,14 @@ const DIALOG_PROTECTION_MS = 500;
 let isNoteDialogShowing = false;
 // 页面内一键记事弹窗（手机 / 旧版桌面）打开时冻结的保存目标，「再次点击按钮 → 打开目标文档」用
 let activeInPageDialogTarget: QuickNoteTargetConfig | null = null;
+// 图片记事模式：在一键记事弹窗内点击 ⑧ 后进入，只允许输入 / 取消 / 发送；
+// ⑧ 高亮保持生效，发送时选图并按模板写入日记底部。dialog 关闭时清空。
+let imagePromptMode: {
+  dialog: HTMLElement
+  buttonConfig: any
+  activeButton: HTMLElement | null
+  busy: boolean
+} | null = null;
 let isQuickNoteDialogMinimized = false;
 // 弹窗正在异步创建中（createQuickNoteInputArea 完成前 DOM 尚未挂载）
 let isNoteDialogOpening = false;
@@ -339,6 +349,28 @@ export function getOpenQuickNotePopup(): { target: QuickNoteTargetConfig | null 
   return null
 }
 
+/**
+ * 当前一键记事弹窗对应的文档 ID（用于「在思源打开当前文档」）。
+ * - 文档模式（含「跟随当前文档」/ 固定文档）：直接取弹窗保存目标快照的 documentId
+ * - 日记/笔记本模式（或插件重载后目标快照丢失）：用弹窗里的草稿块反查所属文档（即今天这篇日记）
+ */
+export async function resolveOpenQuickNoteDocumentId(): Promise<string> {
+  const openPopup = getOpenQuickNotePopup()
+  if (!openPopup) return ''
+  if (openPopup.target?.documentId) return openPopup.target.documentId
+
+  const draftBlockId = getQuickNoteBlockDraftBlockId()
+  if (draftBlockId) {
+    try {
+      const resp: any = await fetchSyncPost('/api/block/getBlockInfo', { id: draftBlockId })
+      if (resp?.code === 0 && resp?.data?.rootID) return String(resp.data.rootID)
+    } catch (error) {
+      logger.warn('[QuickNote] 反查草稿块所属文档失败:', error)
+    }
+  }
+  return ''
+}
+
 function cleanupQuickNoteDialogStyles(): void {
   const styleIds = ['quick-note-textarea-scrollbar-style', 'quick-note-buttons-scrollbar-style'];
   styleIds.forEach((id) => {
@@ -380,6 +412,7 @@ async function teardownQuickNoteDialog(dialog: HTMLElement, closeMobile: boolean
   isNoteDialogShowing = false;
   isQuickNoteDialogMinimized = false;
   activeInPageDialogTarget = null;
+  imagePromptMode = null;
   needsInitialFocus = false;
   wasQuickNoteInputFocused = false;
   savedCursorPos = null;
@@ -392,6 +425,64 @@ async function teardownQuickNoteDialog(dialog: HTMLElement, closeMobile: boolean
   pendingLifelogConfig = null;
   lifelogDialogTitle = null;
   lifelogIndentBtns = [];
+}
+
+/**
+ * 图片记事发送后的快速关闭：同步失焦 + 移除弹窗 DOM，避免等待草稿清理时输入法短暂回弹。
+ * 草稿块删除与编辑器销毁放到后台异步完成。
+ */
+function closeQuickNoteDialogForImagePrompt(dialog: HTMLElement, handle: QuickNoteInputHandle | null): void {
+  try {
+    const active = document.activeElement as HTMLElement | null
+    if (active && typeof active.blur === 'function') active.blur()
+  } catch { /* ignore */ }
+  const closeMobile = dialog.id === 'quick-note-dialog'
+  dialog.style.display = 'none'
+  dialog.remove()
+  if (closeMobile) {
+    cleanupQuickNoteDialogStyles()
+  }
+  if (closeMobile || dialog.id === 'quick-note-dialog-desktop') {
+    cleanupQuickNoteOverflowToolbarLayers()
+  }
+  if (quoteOverlayCleanup) {
+    quoteOverlayCleanup()
+    quoteOverlayCleanup = null
+  }
+  if (pasteCleanup) {
+    try { pasteCleanup() } catch { /* ignore */ }
+    pasteCleanup = null
+  }
+  clearPreSavedBlockCursor()
+  isNoteDialogShowing = false
+  isQuickNoteDialogMinimized = false
+  activeInPageDialogTarget = null
+  imagePromptMode = null
+  needsInitialFocus = false
+  wasQuickNoteInputFocused = false
+  savedCursorPos = null
+  savedBlockRange = null
+  isLifelogMode = false
+  lifelogSelectedCategory = ''
+  lifelogNotebookId = ''
+  lifelogCategories = []
+  lifelogToolbarContainer = null
+  pendingLifelogConfig = null
+  lifelogDialogTitle = null
+  lifelogIndentBtns = []
+
+  // 后台清理：先删草稿块（内部会同步标记 isDestroying），完成后再销毁编辑器
+  ;(async () => {
+    try {
+      await cancelQuickNoteDialog(handle)
+    } catch { /* ignore */ }
+    try {
+      handle?.destroy()
+    } catch { /* ignore */ }
+    if (getActiveQuickNoteInput() === handle) {
+      setActiveQuickNoteInput(null)
+    }
+  })()
 }
 
 // === 电脑端专用弹窗 ===
@@ -574,6 +665,7 @@ async function showNoteInputDialogDesktop(
   const cancelBtn = document.createElement('button');
   cancelBtn.textContent = t('quickNote.cancel', undefined, '取消');
   cancelBtn.className = 'b3-button b3-button--outline';
+  cancelBtn.dataset.quickNoteAction = 'cancel';
   cancelBtn.style.cssText = captureMode ? `
     flex: 1;
     padding: 5px 8px;
@@ -597,6 +689,7 @@ async function showNoteInputDialogDesktop(
   const saveBtn = document.createElement('button');
   saveBtn.textContent = t('quickNote.send', undefined, '发送');
   saveBtn.className = 'b3-button b3-button--primary';
+  saveBtn.dataset.quickNoteAction = 'send';
   saveBtn.style.cssText = captureMode ? `
     flex: 1;
     padding: 5px 8px;
@@ -616,6 +709,10 @@ async function showNoteInputDialogDesktop(
     border: none;
   `;
   saveBtn.onclick = async () => {
+    if (imagePromptMode && imagePromptMode.dialog === dialog) {
+      await handleImagePromptSend();
+      return;
+    }
     try {
       const success = await runQuickNoteSave(
         inputHandle,
@@ -976,6 +1073,7 @@ async function showNoteInputDialogMobile(notebookId: string, documentId?: string
 
   const saveBtn = document.createElement('button');
   saveBtn.textContent = t('quickNote.send', undefined, '发送');
+  saveBtn.dataset.quickNoteAction = 'send';
   saveBtn.style.cssText = `
     font-size: 17px;
     letter-spacing: 0.5px;
@@ -994,6 +1092,10 @@ async function showNoteInputDialogMobile(notebookId: string, documentId?: string
     e.preventDefault();
   });
   saveBtn.onclick = async () => {
+    if (imagePromptMode && imagePromptMode.dialog === dialog) {
+      await handleImagePromptSend();
+      return;
+    }
     try {
       // Lifelog 模式：格式化为 HH:MM 分类：内容，写入每日笔记
       if (isLifelogMode) {
@@ -1035,6 +1137,7 @@ async function showNoteInputDialogMobile(notebookId: string, documentId?: string
 
   const cancelBtn = document.createElement('button');
   cancelBtn.textContent = t('quickNote.cancel', undefined, '取消');
+  cancelBtn.dataset.quickNoteAction = 'cancel';
   cancelBtn.style.cssText = `
     font-size: 17px;
     letter-spacing: 0.5px;
@@ -1863,6 +1966,156 @@ async function saveLifelogContent(notebookId: string, content: string): Promise<
 }
 
 /**
+ * 同步判断一键记事弹窗输入区是否有内容（不 await，避免移动端丢失点击手势）
+ */
+function quickNoteInputHasContent(input: QuickNoteInputHandle | null): boolean {
+  if (!input) return false
+  if (input.isPlainTextarea()) {
+    const ta = input.element.querySelector('textarea') as HTMLTextAreaElement | null
+    return !!(ta?.value || '').trim()
+  }
+  const wysiwyg = input.element.querySelector('.protyle-wysiwyg')
+  if (!wysiwyg) return false
+  const text = (wysiwyg.textContent || '').replace(/\u200b/g, '').trim()
+  return !!text || !!wysiwyg.querySelector('img, [data-type="img"]')
+}
+
+function ensureImagePromptModeStyle(): void {
+  if (document.getElementById('tc-image-prompt-mode-style')) return
+  const style = document.createElement('style')
+  style.id = 'tc-image-prompt-mode-style'
+  style.textContent = `
+    .tc-image-prompt-dimmed {
+      opacity: 0.35 !important;
+      filter: grayscale(0.6) !important;
+      pointer-events: none !important;
+      cursor: not-allowed !important;
+    }
+    .tc-image-prompt-active {
+      border-color: var(--b3-theme-primary, #3b82f6) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--b3-theme-primary, #3b82f6) 35%, transparent) !important;
+      background-color: color-mix(in srgb, var(--b3-theme-primary, #3b82f6) 18%, transparent) !important;
+      color: var(--b3-theme-primary, #3b82f6) !important;
+      opacity: 1 !important;
+      filter: none !important;
+      pointer-events: none !important;
+    }
+  `
+  document.head.appendChild(style)
+}
+
+/** 进入图片记事模式：⑧ 高亮生效，其他按钮/工具禁用，仅保留输入、取消、发送 */
+function enterImagePromptMode(dialog: HTMLElement, buttonConfig: any, activeButton: HTMLElement | null): void {
+  exitImagePromptMode()
+  ensureImagePromptModeStyle()
+  const buttons = Array.from(dialog.querySelectorAll<HTMLElement>('button'))
+  for (const btn of buttons) {
+    const action = btn.dataset.quickNoteAction
+    if (action === 'send' || action === 'cancel') {
+      btn.classList.remove('tc-image-prompt-dimmed', 'tc-image-prompt-active')
+      continue
+    }
+    if (activeButton && btn === activeButton) {
+      btn.classList.remove('tc-image-prompt-dimmed')
+      btn.classList.add('tc-image-prompt-active')
+    } else {
+      btn.classList.remove('tc-image-prompt-active')
+      btn.classList.add('tc-image-prompt-dimmed')
+    }
+  }
+  imagePromptMode = {
+    dialog,
+    buttonConfig,
+    activeButton,
+    busy: false,
+  }
+  try { getActiveQuickNoteInput()?.focus() } catch { /* ignore */ }
+}
+
+function exitImagePromptMode(): void {
+  const mode = imagePromptMode
+  if (mode) {
+    for (const btn of Array.from(mode.dialog.querySelectorAll<HTMLElement>('button'))) {
+      btn.classList.remove('tc-image-prompt-dimmed', 'tc-image-prompt-active')
+    }
+  }
+  imagePromptMode = null
+}
+
+/**
+ * 图片记事模式下点击「发送」：
+ * 校验内容 → 打开系统选图器（单选）→ 读取弹窗内容并立即关闭弹窗 → 后台上传、按模板写入日记底部。
+ * 注意：必须在用户点击手势内同步调用 pickSingleImageFile()，不能先 await。
+ */
+async function handleImagePromptSend(): Promise<void> {
+  const mode = imagePromptMode
+  if (!mode || mode.busy) return
+  const dialog = mode.dialog
+  const buttonConfig = mode.buttonConfig
+  const activeInput = getActiveQuickNoteInput()
+  if (!quickNoteInputHasContent(activeInput)) {
+    showMessage(t('imagePrompt.emptyContent', undefined, '请输入内容'), 2000, 'error')
+    activeInput?.focus()
+    return
+  }
+  mode.busy = true
+  // 在打开选图器之前先启动内容提取（不 await，避免丢失用户手势），
+  // 用户选图期间内容已经读完，选完图后可以立即关闭弹窗，不再等待异步读取。
+  const contentPromise: Promise<string> = (() => {
+    try {
+      if (activeInput?.getEditableContent) return activeInput.getEditableContent()
+      if (activeInput?.isPlainTextarea()) {
+        const ta = activeInput.element.querySelector('textarea') as HTMLTextAreaElement | null
+        return Promise.resolve((ta?.value || '').trim())
+      }
+    } catch { /* ignore */ }
+    return Promise.resolve('')
+  })().catch(() => '')
+  // 打开选图器前先让输入区失焦：选图器返回时 WebView 不会把焦点还给输入框，
+  // 避免输入法先收起、再短暂弹出、最后随弹窗关闭又收起的闪烁。
+  try {
+    const active = document.activeElement as HTMLElement | null
+    if (active && typeof active.blur === 'function') active.blur()
+  } catch { /* ignore */ }
+  const file = await pickSingleImageFile()
+  if (!imagePromptMode || imagePromptMode.dialog !== dialog) return
+  if (!file) {
+    mode.busy = false
+    activeInput?.focus()
+    return
+  }
+  const content = (await contentPromise).trim()
+  if (!content) {
+    mode.busy = false
+    showMessage(t('imagePrompt.emptyContent', undefined, '请输入内容'), 2000, 'error')
+    activeInput?.focus()
+    return
+  }
+  const notebookId = (
+    buttonConfig.imageUploadNotebookId
+    || activeInPageDialogTarget?.notebookId
+    || pluginInstance?.mobileFeatureConfig?.quickNoteNotebookId
+    || ''
+  ).trim()
+  // 选中图片后同步失焦并移除弹窗（立即关闭，不等草稿清理），上传/合成/写入放到后台继续
+  closeQuickNoteDialogForImagePrompt(dialog, activeInput)
+  const result = await runImagePromptImportWithFile({
+    imageUploadNotebookId: notebookId,
+    imageUploadTemplate: buttonConfig.imageUploadTemplate,
+    showNotification: buttonConfig.showNotification,
+  }, content, file)
+  if (result.status === 'saved') {
+    if (buttonConfig.showNotification !== false) {
+      Notify.showSuccess(t('imagePrompt.saved', undefined, '已写入日记'))
+    }
+    return
+  }
+  if (result.status === 'error') {
+    showMessage(result.message || t('imagePrompt.importFailed', undefined, '图片导入失败'), 3000, 'error')
+  }
+}
+
+/**
  * 处理按钮点击事件
  * 统一处理各种类型按钮的点击逻辑
  */
@@ -1920,24 +2173,42 @@ async function handleButtonClick(
       return;
     }
 
-    // 图片快捷导入：仅在块模式弹窗中插入编辑器，纯文本模式走原流程（追加到日记 + 关弹窗）
+    // 图片快捷导入
     if (buttonConfig.type === 'author-tool' && buttonConfig.authorToolSubtype === 'image-upload') {
       try {
         const noteDialog = getQuickNoteDialogElement();
         if (noteDialog) {
           const activeInput = getActiveQuickNoteInput();
-          if (activeInput && !activeInput.isPlainTextarea()) {
-            // 块模式：插入到弹窗编辑器，不关闭弹窗
+          const isBlockMode = !!(activeInput && !activeInput.isPlainTextarea());
+
+          // 场景1：选中弹窗的思源块 / 光标在块内 → 始终插入弹窗光标处（旧行为，与开关无关）
+          if (isBlockMode && hasQuickNoteBlockCursor()) {
+            await pickAndInsertImages();
+            return;
+          }
+
+          // 场景2：没选中思源块 + 开关打开 → 图片记事模式
+          // 点击⑧不立刻选图：⑧高亮生效，其他按钮禁用，只允许输入/取消/发送；
+          // 点击「发送」时再单选图片、立即关闭弹窗，后台按模板写入日记底部（见 handleImagePromptSend）
+          if (buttonConfig.imageUploadPromptEnabled) {
+            const activeButton = Array.from(noteDialog.querySelectorAll<HTMLElement>('[data-button-id]'))
+              .find(el => el.dataset.buttonId === buttonConfig.id) ?? null;
+            enterImagePromptMode(noteDialog, buttonConfig, activeButton);
+            return;
+          }
+
+          // 场景3：没选中思源块 + 开关关闭 → 旧行为
+          // 块模式：插入弹窗编辑器（无光标时按旧逻辑落到块开头）；纯文本模式：回退原按钮（追加日记底部）
+          if (isBlockMode) {
             await pickAndInsertImages();
           } else {
-            // 纯文本模式：回退到原始工具栏按钮行为（追加到日记）
             if (originalBtn) {
               originalBtn.dispatchEvent(new MouseEvent('click', { bubbles: false, cancelable: true, view: window }));
             }
             void closeNoteDialogImmediately();
           }
         } else {
-          // 弹窗未打开：回退到原始工具栏按钮行为（追加到日记）
+          // 弹窗未打开：回退到原始工具栏按钮行为
           if (originalBtn) {
             originalBtn.dispatchEvent(new MouseEvent('click', { bubbles: false, cancelable: true, view: window }));
           }

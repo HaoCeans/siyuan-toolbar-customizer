@@ -22,7 +22,9 @@ const BREADCRUMB_SHOW = '.protyle-breadcrumb{margin-top:25px!important}'
 // 第三方「层级导航」插件（og-hierachy-navigate）的面包屑渲染在思源原生 .protyle-breadcrumb 之外，
 // 原生选择器覆盖不到：弹窗隐藏后再打开时该插件会重新渲染面包屑（弹窗中无存在意义，一律隐藏）
 const THIRD_PARTY_BREADCRUMB_HIDE = '[class*="og-hierachy-navigate"]{display:none!important}'
-const DRAG_CSS = '#qn-drag-handle{position:fixed;top:0;left:0;width:50%;height:36px;z-index:9999;-webkit-app-region:drag;cursor:grab}'
+// 拖拽热区 z-index:9999 会盖住右上角窗口按钮（窗口较窄时 50% 宽度正好压住置顶按钮及其左侧按钮，
+// 上半截点不到只能拖窗）。把 .toolbar__window 抬到拖拽热区之上，并显式声明按钮区 no-drag。
+const DRAG_CSS = '#qn-drag-handle{position:fixed;top:0;left:0;width:50%;height:36px;z-index:9999;-webkit-app-region:drag;cursor:grab}.toolbar__window{z-index:10000!important}.toolbar__window .toolbar__item{-webkit-app-region:no-drag!important}'
 const FLOATING_RESET = 'html body .protyle-breadcrumb[data-input-method]:not(.protyle-breadcrumb__bar){display:none!important}'
 const BLOCK_EMPTY_KEY = '__qn_block_empty'  // localStorage key：Protyle 是否为空
 // 思源 3.8.10 起文档标题也是 .protyle-wysiwyg（嵌套在 .protyle-title 内）且排在正文之前，
@@ -68,6 +70,53 @@ let _lastBounds: { x: number; y: number; width: number; height: number } | null 
 function getBW(): any { try { return (window as any).require?.('@electron/remote')?.BrowserWindow ?? null } catch { return null } }
 function getMainId(): number | null { try { return (window as any).require?.('@electron/remote')?.getCurrentWindow?.()?.id ?? null } catch { return null } }
 function focusMainWindow(): void { try { const m = getBW()?.fromId(getMainId()); if (m && !m.isDestroyed?.() && !m.isMinimized?.()) m.focus() } catch { /* ignore */ } }
+
+/**
+ * 允许块格式弹窗页使用 @electron/remote。
+ * @electron/remote 2.x 对每个 webContents 默认禁用，思源只给主窗口/自带新建窗口 enable；
+ * 不显式 enable 的话弹窗页里访问 remote.BrowserWindow / getCurrentWindow 会抛错，
+ * 注入的「在思源打开当前文档」按钮（以及置顶/关闭钩子里的 remote 调用）都会静默失败。
+ */
+function enableRemoteForWindow(win: any): void {
+  try {
+    ;(window as any).require?.('@electron/remote')
+      ?.require?.('@electron/remote/main')
+      ?.enable?.(win?.webContents)
+  } catch { /* ignore */ }
+}
+
+/**
+ * 主窗口（非 window.html 独立窗口）的 Electron window id。
+ * 弹窗内的「打开当前文档」按钮通过它把命令转发回主窗口执行 openTab。
+ * 注意：本函数同时在主窗口和弹窗页内恢复（ensureQuickNoteBlockWindowHooks）中执行，
+ * 在弹窗里调用时 getCurrentWindow() 是弹窗自己，不能直接拿来用，需按 URL 找主窗口。
+ */
+function getMainWindowIdForPopup(): number {
+  try {
+    const remote = (window as any).require?.('@electron/remote')
+    const cur = remote?.getCurrentWindow?.()
+    const curUrl = cur?.webContents?.getURL?.() || location.href
+    if (!curUrl.includes('window.html')) return cur?.id ?? 0
+    const all = remote?.BrowserWindow?.getAllWindows?.() || []
+    let fallback = 0
+    for (const w of all) {
+      if (!w || w.isDestroyed?.() || w.id === cur?.id) continue
+      const url = w.webContents?.getURL?.() || ''
+      // BrowserWindow.getAllWindows() 顺序不固定（实测新窗口在前），必须按 URL 过滤：
+      // 悬浮窗是 data: 页面，独立记事弹窗是 window.html，设置窗是 settings.html，
+      // 都不能当成主窗口；主窗口是 /stage/build/app/ 或 /stage/build/app/index.html
+      if (!url || url.startsWith('data:')) continue
+      let pathname = ''
+      try { pathname = new URL(url).pathname } catch { continue }
+      if (pathname === '/stage/build/app/' || pathname === '/stage/build/app/index.html') return w.id
+      if (pathname.endsWith('/window.html') || pathname.endsWith('/settings.html')) continue
+      if (!fallback) fallback = w.id
+    }
+    return fallback
+  } catch {
+    return 0
+  }
+}
 
 /**
  * 判断窗口是否为一键记事块格式弹窗。
@@ -318,16 +367,22 @@ function _getHashFixJS(): string {
 	})()`
 }
 
-function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS: string; pinHookJS: string; pollJS: string; hideFloatingJS: string; hideBreadcrumbJS: string; focusJS: string } {
+function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS: string; pinHookJS: string; openDocBtnJS: string; pollJS: string; hideFloatingJS: string; hideBreadcrumbJS: string; focusJS: string } {
   const quickNoteTitle = getQuickNoteTitle()
   const dragWindowTitle = t('quickNote.block.dragWindow', undefined, '拖动窗口')
+  const openDocBtnLabel = t('quickNote.block.openTargetDoc', undefined, '在思源打开当前文档')
+  const mainWindowId = getMainWindowIdForPopup()
   const toolbarOn = (pluginInstance?.desktopFeatureConfig as any)?.quickNoteToolbarVisible !== false
   const hideFloating = (pluginInstance?.desktopFeatureConfig as any)?.quickNoteHideFloatingToolbar !== false
   let hideCSS = BASE_HIDE + (toolbarOn ? BREADCRUMB_SHOW : BREADCRUMB_HIDE) + DRAG_CSS + THIRD_PARTY_BREADCRUMB_HIDE
   if (hideFloating) hideCSS += FLOATING_RESET
   return {
     hideJS: `(function(){
-      if(!document.getElementById('qn-hide-style')){var s=document.createElement('style');s.id='qn-hide-style';s.textContent=${JSON.stringify(hideCSS)};document.head.appendChild(s);}
+      var css=${JSON.stringify(hideCSS)};
+      var s=document.getElementById('qn-hide-style');
+      if(!s){s=document.createElement('style');s.id='qn-hide-style';document.head.appendChild(s);}
+      // 每次注入都重写内容：插件热重载后旧 <style> 还在页面里，只判断 id 会保留旧 CSS
+      if(s.textContent!==css)s.textContent=css;
       if(!document.getElementById('qn-drag-handle')){var d=document.createElement('div');d.id='qn-drag-handle';d.title=${JSON.stringify(dragWindowTitle)};document.body.appendChild(d);}
     })()`,
     titleJS: `(function(){
@@ -481,6 +536,94 @@ function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS:
         setTimeout(function(){clearInterval(timer)},10000);
       }
     })()`,
+    // 置顶按钮左侧的「在思源打开当前文档」按钮：点击后把命令转发到主窗口，
+    // 由主窗口按弹窗绑定的保存目标（跟随当前文档 / 固定文档 / 日记草稿块所属文档）打开页签。
+    openDocBtnJS: `(function(){
+      // 重复注入（dom-ready + did-finish-load / 插件热重载）时重建按钮，确保最新样式与点击逻辑生效
+      var stale=document.getElementById('qnOpenTargetDoc');
+      if(stale)stale.remove();
+      if(window.__qnOpenDocBtnTimer){clearInterval(window.__qnOpenDocBtnTimer);window.__qnOpenDocBtnTimer=null}
+      window.__qnOpenDocBtnInstalled=true;
+      var MAIN_ID=${JSON.stringify(mainWindowId)};
+      var LABEL=${JSON.stringify(openDocBtnLabel)};
+      // 主窗口页面评分：主界面 2 分，其它非独立窗口页 1 分，data: / window.html / settings.html 0 分
+      function mainWindowScore(w){
+        try{
+          var url=(w&&w.webContents&&w.webContents.getURL&&w.webContents.getURL())||'';
+          if(!url||url.indexOf('data:')===0)return 0;
+          var p='';
+          try{p=new URL(url).pathname}catch(e){return 0}
+          if(p.indexOf('window.html')>=0||p.indexOf('settings.html')>=0)return 0;
+          if(p==='/stage/build/app/'||p==='/stage/build/app/index.html')return 2;
+          return 1;
+        }catch(e){return 0}
+      }
+      function findMainWindow(){
+        try{
+          var remote=require('@electron/remote');
+          var BW=remote&&remote.BrowserWindow;
+          if(!BW)return null;
+          if(MAIN_ID){
+            var byId=BW.fromId(MAIN_ID);
+            if(byId&&!byId.isDestroyed()&&mainWindowScore(byId)>=2)return byId;
+          }
+          var self=remote.getCurrentWindow?remote.getCurrentWindow():null;
+          var all=BW.getAllWindows?BW.getAllWindows():[];
+          var best=null,bestScore=0;
+          for(var i=0;i<all.length;i++){
+            var w=all[i];
+            if(!w||w.isDestroyed()||(self&&w.id===self.id))continue;
+            var score=mainWindowScore(w);
+            if(score>=2)return w;
+            if(score>bestScore){best=w;bestScore=score}
+          }
+          return best;
+        }catch(e){}
+        return null;
+      }
+      function openInMain(){
+        try{
+          var main=findMainWindow();
+          if(!main||!main.webContents)return;
+          var p=main.webContents.executeJavaScript('window.__qnOpenTargetDoc&&window.__qnOpenTargetDoc()');
+          if(p&&p.catch)p.catch(function(){});
+        }catch(e){}
+      }
+      function ensureBtn(){
+        if(document.getElementById('qnOpenTargetDoc'))return true;
+        var pin=document.getElementById('pinWindow');
+        if(!pin||!pin.parentNode)return false;
+        var btn=document.createElement('div');
+        btn.id='qnOpenTargetDoc';
+        btn.className='toolbar__item ariaLabel';
+        btn.setAttribute('aria-label',LABEL);
+        btn.setAttribute('role','button');
+        btn.style.setProperty('-webkit-app-region','no-drag');
+        // 思源全局样式有 svg{fill:currentColor}，会覆盖 fill="none" 属性把线性图标填成实心，
+        // 这里用内联 style（优先级高于样式表）强制描边渲染 Lucide BookUp
+        btn.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block;flex-shrink:0"><path d="M12 13V7"></path><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"></path><path d="m9 10 3-3 3 3"></path></svg>';
+        btn.addEventListener('click',function(e){
+          if(e){e.preventDefault();e.stopPropagation();}
+          openInMain();
+        });
+        pin.parentNode.insertBefore(btn,pin);
+        return true;
+      }
+      if(!ensureBtn()){
+        window.__qnOpenDocBtnTimer=setInterval(function(){
+          if(ensureBtn()){
+            clearInterval(window.__qnOpenDocBtnTimer);
+            window.__qnOpenDocBtnTimer=null;
+          }
+        },300);
+        setTimeout(function(){
+          if(window.__qnOpenDocBtnTimer){
+            clearInterval(window.__qnOpenDocBtnTimer);
+            window.__qnOpenDocBtnTimer=null;
+          }
+        },60000);
+      }
+    })()`,
     // 仅在"是否为空"状态变化时才写入 localStorage，避免每 500ms 无条件 setItem。
     // 用 localStorage 当前值作为真源（而非 window 变量缓存）：隐藏超时销毁窗口时
     // 父窗口会 removeItem 清空，若用变量缓存会与 localStorage 脱节，可能误删非空块。
@@ -579,11 +722,12 @@ function _getInjectionScripts(): { hideJS: string; titleJS: string; closeHookJS:
   }
 }
 
-function _injectScripts(win: any, scripts: { hideJS: string; titleJS: string; closeHookJS: string; pinHookJS: string; pollJS: string; hideFloatingJS: string; hideBreadcrumbJS: string; focusJS: string }, show: boolean): void {
+function _injectScripts(win: any, scripts: { hideJS: string; titleJS: string; closeHookJS: string; pinHookJS: string; openDocBtnJS: string; pollJS: string; hideFloatingJS: string; hideBreadcrumbJS: string; focusJS: string }, show: boolean): void {
   win.webContents.executeJavaScript(scripts.hideJS).catch(()=>{})
   win.webContents.executeJavaScript(scripts.titleJS).catch(()=>{})
   win.webContents.executeJavaScript(scripts.closeHookJS).catch(()=>{})
   win.webContents.executeJavaScript(scripts.pinHookJS).catch(()=>{})
+  win.webContents.executeJavaScript(scripts.openDocBtnJS).catch(()=>{})
   win.webContents.executeJavaScript(scripts.pollJS).catch(()=>{})
   // 注入隐藏胶囊的脚本
   win.webContents.executeJavaScript(scripts.hideFloatingJS).catch((e: any) => logger.error('[QN-FLOAT] inject failed', e))
@@ -600,6 +744,9 @@ function _injectScripts(win: any, scripts: { hideJS: string; titleJS: string; cl
 /** 给已存在/接管的窗口补注入全部钩子（脚本内部均有幂等保护） */
 function injectWindowHooks(win: any): void {
   try {
+    // 插件重载后接管已有弹窗：remote.enable 是主进程侧状态，插件重载不会丢失，
+    // 但重新接管的窗口仍补一次（幂等），避免漏 enable 的旧窗口点击无反应
+    enableRemoteForWindow(win)
     _injectScripts(win, _getInjectionScripts(), false)
     win?.webContents?.executeJavaScript?.(_getHashFixJS())?.catch?.(() => {})
   } catch { /* ignore */ }
@@ -643,6 +790,7 @@ export function ensureQuickNoteBlockWindowHooks(): void {
     run(scripts.titleJS)
     run(scripts.closeHookJS)
     run(scripts.pinHookJS)
+    run(scripts.openDocBtnJS)
     run(scripts.pollJS)
     run(scripts.hideFloatingJS)
     run(scripts.hideBreadcrumbJS)
@@ -689,6 +837,8 @@ function createOneWindow(blockId: string): boolean {
     })
     // 显式再设置一次：show:false 创建时个别 Electron 版本不会立即应用构造参数
     try { win.setAlwaysOnTop(alwaysOnTop) } catch { /* ignore */ }
+    // 与 quickNoteFloatWindow 创建悬浮窗时同样显式 enable，注入脚本里的 remote 调用才能生效
+    enableRemoteForWindow(win)
     qnWinId = win.id
     ;(win as any).__qn_block_window = true
     _currentDraftBlockId = blockId
@@ -732,6 +882,8 @@ function createOneWindow(blockId: string): boolean {
       // 尽早注入窗口控制补丁：思源重载（reloadui 广播）会让弹窗整页重载，
       // 重载后 .toolbar__window 又只剩占位符，需要重新轮询补回最小化/最大化/关闭按钮
       win.webContents.executeJavaScript(scripts.closeHookJS).catch(()=>{})
+      // 置顶按钮左侧的「在思源打开当前文档」按钮
+      win.webContents.executeJavaScript(scripts.openDocBtnJS).catch(()=>{})
       // 尽早注入隐藏第三方层级导航面包屑的脚本（dom-ready 时该插件可能尚未初始化，靠 observer 兜底）
       win.webContents.executeJavaScript(scripts.hideBreadcrumbJS).catch(()=>{})
       // 尽早注入 hash 修复，赶在 SiYuan 内部路由设置 hash 之前
@@ -800,6 +952,11 @@ export function isQuickNoteBlockWindowOpen(): boolean {
 /** 块格式窗口当前的保存目标快照（未知时返回 null） */
 export function getQuickNoteBlockWindowTarget(): QuickNoteTargetConfig | null {
   return _currentSaveTarget
+}
+
+/** 块格式窗口当前草稿块 ID（日记/笔记本模式据此反查草稿块所属文档） */
+export function getQuickNoteBlockDraftBlockId(): string | null {
+  return _currentDraftBlockId
 }
 
 export async function toggleDesktopQuickNoteBlockWindow(isFromButton = false): Promise<boolean> {

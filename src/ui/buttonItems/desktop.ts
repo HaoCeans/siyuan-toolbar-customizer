@@ -21,6 +21,7 @@ import { showIconPicker as showIconPickerModal } from '../iconPicker'
 import { createDesktopQuickNoteButtonHint } from '../desktopQuickNoteSettings'
 import { createQuickNoteTargetDocIdField } from '../quickNoteDocIdField'
 import { createTtsBlockMenuConfig } from './ttsBlockMenuConfig'
+import { createImagePromptConfigField } from './imagePromptConfig'
 
 /**
  * 电脑端按钮上下文接口
@@ -1383,7 +1384,7 @@ export function createDesktopButtonItem(
         ${t('ui.buttonItems.desktop.imageHelp', undefined, '📸 <strong>使用说明：</strong>选择本地图片后自动上传并插入到今日日记底部')}
       </div>
       <div style="font-size: 11px; color: var(--b3-theme-on-surface-light); background: var(--b3-theme-surface-light); padding: 6px 10px; border-radius: 6px; margin-bottom: 10px; line-height: 1.5;">
-        ${t('ui.buttonItems.desktop.imagePopupHelp', undefined, '💡 <strong>记事弹窗插入：</strong>若在「一键记事」中开启<strong>思源块编辑模式</strong>，点击图片按钮会直接插入到弹窗编辑器光标位置（支持多选、连续插入），不再追加到日记。')}
+        ${t('ui.buttonItems.desktop.imagePopupHelp', undefined, '💡 <strong>记事弹窗插入：</strong>若在「一键记事」中开启<strong>思源块编辑模式</strong>，点击图片按钮会直接插入到弹窗编辑器光标位置（支持多选、连续插入），不再追加到日记。开启下方「无光标时先弹窗输入内容再选图」开关后，在弹窗内点击图片按钮会直接使用当前输入内容作为模板内容，选图后按模板写入日记底部。')}
       </div>
     `
     img1UploadConfigDiv.appendChild(img1Desc)
@@ -1407,6 +1408,9 @@ export function createDesktopButtonItem(
     img1NotebookRow.appendChild(img1NotebookLabel)
     img1NotebookRow.appendChild(img1NotebookInput)
     img1UploadConfigDiv.appendChild(img1NotebookRow)
+
+    // 无光标时弹窗输入 + 模板设置
+    img1UploadConfigDiv.appendChild(createImagePromptConfigField(button))
 
     authorToolField.appendChild(img1UploadConfigDiv)
 
@@ -3232,7 +3236,7 @@ export function populateDesktopEditForm(
         ${t('ui.buttonItems.desktop.imageHelp', undefined, '📸 <strong>使用说明：</strong>选择本地图片后自动上传并插入到今日日记底部')}
       </div>
       <div style="font-size: 11px; color: var(--b3-theme-on-surface-light); background: var(--b3-theme-surface-light); padding: 6px 10px; border-radius: 6px; margin-bottom: 10px; line-height: 1.5;">
-        ${t('ui.buttonItems.desktop.imagePopupHelp', undefined, '💡 <strong>记事弹窗插入：</strong>若在「一键记事」中开启<strong>思源块编辑模式</strong>，点击图片按钮会直接插入到弹窗编辑器光标位置（支持多选、连续插入），不再追加到日记。')}
+        ${t('ui.buttonItems.desktop.imagePopupHelp', undefined, '💡 <strong>记事弹窗插入：</strong>若在「一键记事」中开启<strong>思源块编辑模式</strong>，点击图片按钮会直接插入到弹窗编辑器光标位置（支持多选、连续插入），不再追加到日记。开启下方「无光标时先弹窗输入内容再选图」开关后，在弹窗内点击图片按钮会直接使用当前输入内容作为模板内容，选图后按模板写入日记底部。')}
       </div>
     `
     img2UploadConfigDiv.appendChild(img2Desc)
@@ -3256,6 +3260,9 @@ export function populateDesktopEditForm(
     img2NotebookRow.appendChild(img2NotebookLabel)
     img2NotebookRow.appendChild(img2NotebookInput)
     img2UploadConfigDiv.appendChild(img2NotebookRow)
+
+    // 无光标时弹窗输入 + 模板设置
+    img2UploadConfigDiv.appendChild(createImagePromptConfigField(button))
 
 	    authorToolField.appendChild(img2UploadConfigDiv)
 

@@ -22,6 +22,7 @@ import { showConfirmDialog as showConfirmDialogModal } from '../dialog'
 import { showIconPicker as showIconPickerModal } from '../iconPicker'
 import { createQuickNoteTargetDocIdField } from '../quickNoteDocIdField'
 import { createTtsBlockMenuConfig } from './ttsBlockMenuConfig'
+import { createImagePromptConfigField } from './imagePromptConfig'
 import { showMessage } from 'siyuan'
 
 /**
@@ -1414,7 +1415,7 @@ export function createMobileButtonItem(
           📸 <strong>使用说明：</strong>选择本地图片后自动上传并插入到今日日记底部
         </div>
         <div style="font-size: 11px; color: var(--b3-theme-on-surface-light); background: var(--b3-theme-surface-light); padding: 6px 10px; border-radius: 6px; margin-bottom: 10px; line-height: 1.5;">
-          💡 <strong>记事弹窗插入：</strong>若在「一键记事」中开启<strong>思源块编辑模式</strong>，点击图片按钮会直接插入到弹窗编辑器光标位置（支持多选、连续插入），不再追加到日记。
+          💡 <strong>记事弹窗插入：</strong>若在「一键记事」中开启<strong>思源块编辑模式</strong>，点击图片按钮会直接插入到弹窗编辑器光标位置（支持多选、连续插入），不再追加到日记。开启下方「无光标时先弹窗输入内容再选图」开关后，在弹窗内点击图片按钮会直接使用当前输入内容作为模板内容，选图后按模板写入日记底部。
         </div>
       `)
       imageUploadConfigDiv.appendChild(imageUploadDesc)
@@ -1438,6 +1439,9 @@ export function createMobileButtonItem(
       notebookIdRow.appendChild(imgNotebookLabel)
       notebookIdRow.appendChild(imgNotebookInput)
       imageUploadConfigDiv.appendChild(notebookIdRow)
+
+      // 无光标时弹窗输入 + 模板设置
+      imageUploadConfigDiv.appendChild(createImagePromptConfigField(button))
 
       authorToolContainer.appendChild(imageUploadConfigDiv)
 

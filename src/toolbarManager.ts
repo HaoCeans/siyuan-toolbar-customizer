@@ -14,7 +14,7 @@ import { toggleVisibility as toggleMobileOutline } from "./ui/mobileOutline";
 import { toggleVisibility as toggleDesktopOutline } from "./ui/desktopOutline";
 import { toggleVisibility as toggleMobileDocNav } from "./ui/mobileDocNav";
 import { toggleVisibility as toggleDesktopDocNav } from "./ui/desktopDocNav";
-import { isDesktopQuickNoteOverflowToolbarEnabled } from "./quickNote/desktopCapture";
+import { isDesktopQuickNoteOverflowToolbarEnabled, showSiyuanMainWindow } from "./quickNote/desktopCapture";
 // TTS 朗读模块
 import { showTTSOptionsDesktop, cleanupDesktopTTS } from "./tts/desktopPanel";
 import { showTTSOptionsMobile, cleanupMobileTTS } from "./tts/mobilePanel";
@@ -29,6 +29,8 @@ import { resolveBuiltinId } from "./ui/buttonSelector";
 // API 工具
 import { deleteBlock } from "./api";
 import { uploadImageFile, insertProtyleImageAtCaret } from "./quickNote/imageInsert";
+import { showImagePromptDialog } from "./quickNote/imagePromptDialog";
+import { processTemplateVariables } from "./quickNote/templateVariables";
 import { lucideToSvg } from "./utils/lucideHelper";
 import * as licenseManager from "./utils/licenseManager";
 import { insertMultiLineText } from "./utils/protyleEnter";
@@ -146,6 +148,8 @@ export interface ButtonConfig {
   lifeLogInputFontSize?: number; // 叶归LifeLog适配：输入框字体大小（px，默认14）
   imageUploadMode?: 'manual' | 'daily-note'; // 图片快捷导入：插入模式（manual=手动位置, daily-note=日记底部）
   imageUploadNotebookId?: string; // 图片快捷导入：日记模式目标笔记本ID
+  imageUploadPromptEnabled?: boolean; // 图片快捷导入：无光标时先弹窗输入内容再选图（默认关闭）
+  imageUploadTemplate?: string; // 图片快捷导入：图片记事模板（支持 {{content}} {{image}} 及日期变量）
   cardContainerHeight?: string; // 卡片模式容器高度
   cardScrollMaxHeight?: string; // 卡片模式滚动容器最大高度
   // 一键记事配置
@@ -4504,53 +4508,8 @@ export function insertTemplate(config: ButtonConfig, savedSelection: Range | nul
   }
 }
 
-/**
- * 处理模板变量
- * 支持的变量：
- * - {{date}} - 当前日期 YYYY-MM-DD
- * - {{time}} - 当前时间 HH:mm:ss
- * - {{datetime}} - 当前日期时间 YYYY-MM-DD HH:mm:ss
- * - {{year}} - 年份 YYYY
- * - {{month}} - 月份 MM
- * - {{day}} - 日期 DD
- * - {{hour}} - 小时 HH
- * - {{minute}} - 分钟 mm
- * - {{second}} - 秒 ss
- * - {{week}} - 星期几（中文）
- * - {{timestamp}} - Unix时间戳（毫秒）
- * - {{newline}} - 换行符（\n）
- */
-export function processTemplateVariables(template: string): string {
-  const now = new Date()
-  
-  // 格式化函数
-  const pad = (num: number): string => String(num).padStart(2, '0')
-  
-  const year = now.getFullYear()
-  const month = pad(now.getMonth() + 1)
-  const day = pad(now.getDate())
-  const hour = pad(now.getHours())
-  const minute = pad(now.getMinutes())
-  const second = pad(now.getSeconds())
-  
-  const weekDays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
-  const week = weekDays[now.getDay()]
-  
-  // 替换变量
-  return template
-    .replace(/\{\{datetime\}\}/g, `${year}-${month}-${day} ${hour}:${minute}:${second}`)
-    .replace(/\{\{date\}\}/g, `${year}-${month}-${day}`)
-    .replace(/\{\{time\}\}/g, `${hour}:${minute}:${second}`)
-    .replace(/\{\{year\}\}/g, String(year))
-    .replace(/\{\{month\}\}/g, month)
-    .replace(/\{\{day\}\}/g, day)
-    .replace(/\{\{hour\}\}/g, hour)
-    .replace(/\{\{minute\}\}/g, minute)
-    .replace(/\{\{second\}\}/g, second)
-    .replace(/\{\{week\}\}/g, week)
-    .replace(/\{\{timestamp\}\}/g, String(now.getTime()))
-    .replace(/\{\{newline\}\}/g, '\n')
-}
+/** 模板变量实现已抽到 quickNote/templateVariables.ts（图片记事模板共用），这里保留原导出入口 */
+export { processTemplateVariables }
 
 /**
  * 显示模板右键菜单（用于一键记事弹窗等 textarea 场景）
@@ -7496,54 +7455,111 @@ async function appendToDailyNote(config: ButtonConfig, uploadedPath: string): Pr
   }
 }
 
+/** 从节点向上找到所在的 contenteditable 编辑区（兼容 SiYuan 每个块独立 contenteditable 的结构） */
+function findEditableAncestorForImage(node: Node | null): HTMLElement | null {
+  let cur: Node | null = node
+  if (cur && cur.nodeType === Node.TEXT_NODE) cur = cur.parentNode
+  let fallback: HTMLElement | null = null
+  while (cur && cur !== document.body) {
+    if (cur instanceof HTMLElement) {
+      const attr = cur.getAttribute('contenteditable')
+      if (attr !== null && attr !== 'false') return cur
+      if (!fallback && cur.isContentEditable) fallback = cur
+      cur = cur.parentElement
+    } else {
+      cur = cur.parentNode
+    }
+  }
+  return fallback
+}
+
 async function executeImageUpload(config: ButtonConfig, preSavedRange: Range | null = null, preSavedActiveEl: HTMLElement | null = null, acceptAllFiles: boolean = false) {
-  // ===== 优先使用 mousedown/touchstart 阶段预存的光标（最可靠） =====
-  let savedRange: Range | null = preSavedRange
+  // ===== 解析当前是否有可用的思源块光标（有则插入光标处，没有才走弹窗输入流程） =====
+  let savedRange: Range | null = null
   let savedEditEl: HTMLElement | null = null
 
-  if (savedRange && preSavedActiveEl) {
-    // 从预存的 activeElement 向上找 contenteditable
-    let node: Node | null = preSavedActiveEl
-    while (node) {
-      if (node instanceof HTMLElement && node.contentEditable === 'true') {
-        savedEditEl = node
-        break
+  const rangeInsideEditable = (range: Range | null, editEl: HTMLElement): boolean =>
+    !!range
+    && !!range.startContainer?.isConnected
+    && editEl.contains(range.startContainer)
+    && editEl.contains(range.endContainer)
+
+  const useRange = (range: Range | null): boolean => {
+    if (!range || !range.startContainer?.isConnected) return false
+    const editEl = findEditableAncestorForImage(range.startContainer)
+      || findEditableAncestorForImage(range.commonAncestorContainer)
+    if (!editEl || !editEl.closest('.protyle')) return false
+    savedEditEl = editEl
+    savedRange = range.cloneRange()
+    return true
+  }
+
+  // ① mousedown/touchstart 预存的焦点元素：即使 selection 丢失，只要光标所在块仍是编辑区就算有光标
+  const preEditEl = findEditableAncestorForImage(preSavedActiveEl)
+  if (preEditEl && preEditEl.closest('.protyle')) {
+    savedEditEl = preEditEl
+    if (rangeInsideEditable(preSavedRange, preEditEl)) {
+      savedRange = preSavedRange!.cloneRange()
+    } else {
+      const sel = window.getSelection()
+      if (sel && sel.rangeCount > 0 && rangeInsideEditable(sel.getRangeAt(0), preEditEl)) {
+        savedRange = sel.getRangeAt(0).cloneRange()
       }
-      node = node.parentNode
     }
   }
 
-  // 如果 preSavedActiveEl 找不到，从 Range 的 commonAncestor 向上找
-  if (savedRange && !savedEditEl) {
-    let node: Node | null = savedRange.commonAncestorContainer
-    while (node && node !== document.body) {
-      if (node instanceof HTMLElement && node.contentEditable === 'true') {
-        savedEditEl = node
-        break
-      }
-      node = node.parentNode
-    }
-  }
-
-  // 兜底：当前 document.activeElement
+  // ② 预存选区 / 当前选区
+  if (!savedEditEl) useRange(preSavedRange)
   if (!savedEditEl) {
-    const activeEl = document.activeElement
-    if (activeEl) {
-      const protyleEl = activeEl.closest?.('.protyle') as HTMLElement | null
-      if (protyleEl) {
-        const editEl = protyleEl.querySelector<HTMLElement>('[contenteditable="true"]')
-        if (editEl && editEl.contains(activeEl)) {
-          const sel = window.getSelection()
-          if (sel && sel.rangeCount > 0) {
-            const range = sel.getRangeAt(0)
-            if (editEl.contains(range.commonAncestorContainer)) {
-              savedRange = range.cloneRange()
-              savedEditEl = editEl
-            }
-          }
-        }
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0) useRange(sel.getRangeAt(0))
+  }
+
+  // ③ 当前 document.activeElement 所在可编辑块
+  if (!savedEditEl) {
+    const activeEl = document.activeElement as HTMLElement | null
+    const editEl = findEditableAncestorForImage(activeEl)
+    if (editEl && editEl.closest('.protyle')) {
+      savedEditEl = editEl
+      const sel = window.getSelection()
+      if (sel && sel.rangeCount > 0 && rangeInsideEditable(sel.getRangeAt(0), editEl)) {
+        savedRange = sel.getRangeAt(0).cloneRange()
       }
     }
+  }
+
+  // 找到了块编辑区但 selection 丢失：尝试用 Protyle 缓存的选区，再退回块末尾
+  if (savedEditEl && !savedRange) {
+    let cachedRange: Range | null = null
+    try {
+      const protyle: any = getCurrentProtyle()
+      cachedRange = protyle?.toolbar?.range || protyle?.protyle?.toolbar?.range || null
+    } catch { /* ignore */ }
+    if (cachedRange && cachedRange.startContainer?.isConnected && savedEditEl.contains(cachedRange.startContainer)) {
+      savedRange = cachedRange.cloneRange()
+    } else {
+      const endRange = document.createRange()
+      endRange.selectNodeContents(savedEditEl)
+      endRange.collapse(false)
+      savedRange = endRange
+    }
+  }
+
+  if (savedEditEl && !savedEditEl.isConnected) {
+    savedEditEl = null
+    savedRange = null
+  }
+
+  // ===== ⑧ 图片快捷导入：开关开启且没有可用思源块光标 → 弹窗输入内容再选图 =====
+  if (!acceptAllFiles && config.imageUploadPromptEnabled && !(savedRange && savedEditEl)) {
+    showImagePromptDialog({
+      imageUploadNotebookId: config.imageUploadNotebookId
+        || pluginInstance?.mobileFeatureConfig?.quickNoteNotebookId
+        || '',
+      imageUploadTemplate: config.imageUploadTemplate,
+      showNotification: config.showNotification,
+    })
+    return
   }
 
   // 创建文件选择器
@@ -10425,7 +10441,25 @@ import {
   triggerDesktopQuickNoteCapture,
   triggerLifelogQuickNote,
   getOpenQuickNotePopup,
+  resolveOpenQuickNoteDocumentId,
 } from './windowDetector';
+
+/**
+ * 在思源主窗口打开当前一键记事弹窗对应的文档页签（弹窗保持原状态，不收起）。
+ * - 文档模式（含「跟随当前文档」/ 固定文档）：打开弹窗绑定的目标文档
+ * - 日记/笔记本模式：打开弹窗里草稿块所属的文档（通常就是今天的日记）
+ * 供「再次点击一键记事按钮」以及记事弹窗置顶按钮左侧的「打开当前文档」按钮共用。
+ */
+export async function openQuickNoteBoundDocument(): Promise<void> {
+  const targetDocId = await resolveOpenQuickNoteDocumentId()
+  if (!targetDocId) {
+    showMessage(t('toolbarManager.quickNote.targetDocumentMissing', undefined, '当前一键记事弹窗没有绑定具体文档（日记/笔记本模式），无法打开'), 3000, 'info')
+    return
+  }
+  // 从独立弹窗触发时思源主窗口可能被置顶弹窗挡住或最小化，先带到前台再打开页签
+  showSiyuanMainWindow()
+  await openQuickNoteTargetDocument(targetDocId)
+}
 
 // 一键记事执行函数
 async function executeQuickNote(_config: ButtonConfig) {
@@ -10433,12 +10467,7 @@ async function executeQuickNote(_config: ButtonConfig) {
   // 切到别的文档后再点，打开的仍是弹窗原来绑定的那篇（关闭弹窗后才会绑定新文档）。
   const openPopup = getOpenQuickNotePopup()
   if (openPopup) {
-    const targetDocId = openPopup.target?.documentId || ''
-    if (targetDocId) {
-      await openQuickNoteTargetDocument(targetDocId)
-    } else {
-      showMessage(t('toolbarManager.quickNote.targetDocumentMissing', undefined, '当前一键记事弹窗没有绑定具体文档（日记/笔记本模式），无法打开'), 3000, 'info')
-    }
+    await openQuickNoteBoundDocument()
     return
   }
 

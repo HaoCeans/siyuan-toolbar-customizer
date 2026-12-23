@@ -67,7 +67,7 @@
 - ⑤ **Yegui LifeLog Adaptation**: Deep integration with the Yegui LifeLog plugin
 - ⑥ **Popup Template Selection**: Quickly select from multiple templates in the popup, with IME-aware positioning
 - ⑦ **Scroll to the Top or Bottom of a Document**: Jump to either end of a document with one click
-- ⑧ **Quick Image Import**: Select an image and import it into a note with one click. In block-editing mode, it can be inserted at the cursor in the note popup
+- ⑧ **Quick Image Import**: Select an image and import it into a note with one click. Without a cursor it can prompt for content, then pick an image and write it to the diary bottom using a template; in block-editing mode it inserts at the cursor in the note popup
 - ⑨ **Floating Tabs**: Quickly switch between documents; the floating tab bar is managed automatically
 - ⑩ **Floating Outline**: A floating outline panel on the left for quickly jumping to headings
 - ⑪ **Previous/Next Document**: Floating navigation bar at the bottom; normal documents follow file-tree order, daily notes continue into the adjacent parent branch at the first/last item
@@ -225,6 +225,14 @@ Advanced customization requiring an activation code. Includes:
 - Popup template selection
 - Scroll to the top or bottom of a document
 
+#### ⑦ Quick Image Import (Toolbox ⑧)
+Click the image button in the Quick Note popup or toolbar to select an image and write it to the diary bottom. In the button settings you can enable “📝 Prompt for content when no cursor (then pick an image)” and configure a template:
+- Variables: `{{content}}` (prompt input), `{{image}}` (image Markdown), `{{imagePath}}` (asset path only), plus all handwritten-template variables (`{{date}}` `{{time}}` `{{datetime}}` `{{year}}` `{{month}}` `{{day}}` `{{hour}}` `{{minute}}` `{{second}}` `{{week}}` `{{timestamp}}` `{{newline}}`)
+- Default template: `- [ ] {{content}}` newline `  {{image}}`. Entering “Meeting” writes `- [ ] Meeting` (soft break) + image to the diary bottom
+- Without a SiYuan block cursor: prompt for content → confirm → pick one image (single-select) → write to the diary bottom using the template
+- Inside the Quick Note popup, clicking ⑧ has three cases: ① a SiYuan block/cursor is selected in the popup → insert at the popup cursor as before; ② no block selected + switch on → enter image-note mode (⑧ stays highlighted as active, other buttons are dimmed and disabled, leaving only input, Cancel and Send; after typing, click “Send” to pick a single image, then the popup closes immediately and the image is uploaded in the background and written to the diary bottom using the template); ③ no block selected + switch off → keep the old behavior (block mode inserts into the popup editor, plain mode appends to the diary bottom and closes the popup)
+- Missing `{{content}}` / `{{image}}` placeholders are appended automatically
+
 ### II. Mobile Toolbar Settings
 
 Fix the toolbar to the bottom of the screen for convenient one-handed operation.
@@ -294,6 +302,35 @@ A: Re-enable the “💡 First-Time Setup Navigation Hint” toggle in the “4�
 
 # 📌 Changelog
 
+### v4.0.7 — Quick Image Import: prompt for content + template layout
+
+> 💡 This release adds a “prompt for content when there is no cursor” mode to ⑧ Quick Image Import: entered text and the first image are combined with a customizable template and written to the bottom of the daily note, with date/time variables and free text layout.
+
+**① ⑧ Quick Image Import: prompt + template**
+- Added the button setting “📝 Prompt for content when no cursor (then pick an image)” (off by default; old behavior is unchanged when off)
+- When enabled and there is no SiYuan block cursor, clicking the image button opens a prompt → enter content → click “Confirm” → pick one image (single-select) → write to the diary bottom using the template
+- Added template settings supporting `{{content}}` (prompt input), `{{image}}` (image Markdown), `{{imagePath}}` (asset path), and all handwritten-template variables: `{{date}}` `{{time}}` `{{datetime}}` `{{year}}` `{{month}}` `{{day}}` `{{hour}}` `{{minute}}` `{{second}}` `{{week}}` `{{timestamp}}` `{{newline}}`
+- Default template: `- [ ] {{content}}` newline `  {{image}}`; entering “Meeting” produces `- [ ] Meeting` (soft break) + image (configs using the old `- 【】 ...` default are upgraded automatically)
+- Text around the placeholders can be arranged freely; missing `{{content}}` / `{{image}}` are appended automatically so content and image are never lost
+- Inside the Quick Note popup, clicking ⑧ has three cases: ① a SiYuan block/cursor is selected in the popup → pick an image and insert at the popup cursor as before; ② no block selected + switch on → enter image-note mode (⑧ stays highlighted as active, other buttons are dimmed and disabled, leaving only input, Cancel and Send; after typing, click “Send” to pick a single image, then the popup closes immediately and the draft is cleaned up, while the image is uploaded in the background and written to the diary bottom using the template; canceling the picker keeps content and mode, empty content shows a hint first); ③ no block selected + switch off → keep the old behavior
+- With a SiYuan block cursor the old behavior remains: image inserts at the cursor
+
+**② Block Quick Note window: new “Open current document in SiYuan” button left of pin**
+- The desktop block-format Quick Note window now shows a BookUp icon button to the left of the pin button; clicking it opens the document bound to the popup as a tab in the main SiYuan window
+- Works with “Follow the current document” and fixed target documents; in diary/notebook mode it opens the document containing the draft block (today's diary)
+- While the popup stays open (including minimized), it opens the document the popup is bound to — same as clicking the Quick Note button again — and the popup keeps its state
+- Compatible with SiYuan 3.9.0 disabling `@electron/remote` for child windows by default; enabling it explicitly keeps the in-popup open-document button working, and fixes command forwarding when the main window is misidentified as the float window
+- Fixed the window drag region covering the top half of the top-right buttons (only the bottom half was clickable), and fixed the new button's icon being filled solid by the global SVG style
+
+**③ Misc**
+- The write target prefers the ⑧ button's “Diary notebook ID”, falling back to the current One-Click Note notebook setting when empty
+- Prepared TTS cache audio now lives locally (workspace temp directory + localStorage manifest) instead of `data/storage/petal/`, avoiding repeated SiYuan syncs when preparing/playing cached audio; playing cached audio no longer writes updated timestamps to disk
+
+<details>
+  <summary style="font-weight: 600; padding: 6px 0; cursor: pointer;">
+    ⬇️ View version history
+  </summary>
+
 ### v4.0.6 — SiYuan 3.9.0 block quick-note window buttons, sturdier Edge reading
 
 > 💡 This release mainly fixes the missing minimize/maximize/close buttons in the desktop block-format Quick Note window after updating to SiYuan 3.9.0, and makes the fix self-restore when SiYuan reloads. It also improves Edge online reading and mobile cached reading, and fixes SVG icons that failed to render in some places.
@@ -316,11 +353,6 @@ A: Re-enable the “💡 First-Time Setup Navigation Hint” toggle in the “4�
 
 **④ Requirements**
 - Minimum SiYuan version remains v3.8.10
-
-<details>
-  <summary style="font-weight: 600; padding: 6px 0; cursor: pointer;">
-    ⬇️ View version history
-  </summary>
 
 ### v4.0.5 — Replace the current tab from previous/next, 1px bottom distance
 

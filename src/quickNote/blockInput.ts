@@ -462,6 +462,34 @@ export async function createBlockInputHandle(
       if (!hasWysiwygText(editor)) return null
       return { format: 'block', dom: '' }
     },
+    getEditableContent: async () => {
+      if (!hasWysiwygText(editor)) return ''
+      try {
+        await waitForProtyleTransactionsIdle(800, 40)
+      } catch { /* ignore */ }
+      // 优先从内核读取每个草稿块的 kramdown，保证列表/代码块等结构正确
+      const ids = collectDraftBlockIds(editor, state)
+      const parts: string[] = []
+      for (const id of ids) {
+        try {
+          const res: any = await fetchSyncPost('/api/block/getBlockKramdown', { id })
+          const kramdown = res?.data?.kramdown
+          if (typeof kramdown === 'string') {
+            // 去除思源 kramdown 自带的 IAL 块属性（{: id="..." ...}），只保留正文
+            const clean = kramdown.replace(/\s*\{:[^{}]*\}/g, '').trim()
+            if (clean) parts.push(clean)
+          }
+        } catch { /* 单个块失败不影响其它块 */ }
+      }
+      if (parts.length > 0) return parts.join('\n\n')
+      // 兜底：本地 DOM 转 Markdown
+      try {
+        const wysiwyg = editor.protyle.wysiwyg.element
+        return (editor.protyle.lute?.BlockDOM2Md?.(wysiwyg.innerHTML) ?? '').trim()
+      } catch {
+        return ''
+      }
+    },
     hasDraftContent: async () => {
       if (hasWysiwygText(editor)) return true
       // 刚清空内容时事务可能还在路上，先等落库再问内核，避免误报

@@ -56,7 +56,8 @@ import {
   restoreMobileToolbarOriginal,
   getButtonDisplayName,
   syncHistoryButtonStates,
-  DEFAULT_FLOATING_TOOLBAR_Z_INDEX
+  DEFAULT_FLOATING_TOOLBAR_Z_INDEX,
+  openQuickNoteBoundDocument
 } from './toolbarManager'
 
 // TTS 设置持久化初始化
@@ -940,7 +941,8 @@ export default class ToolbarCustomizer extends Plugin {
     this.applyFeatures()
 
     // 电脑端：独立 Electron 悬浮窗 + 全局快捷键
-    if (this.isElectron && !this.isMobile) {
+    // 独立 window.html 窗口（块格式记事弹窗/文档独立窗）不初始化悬浮窗，避免重复创建
+    if (this.isElectron && !this.isMobile && !this.isInWindow) {
       initQuickNoteFloatWindow({
         isElectron: () => this.isElectron,
         isMobile: () => this.isMobile,
@@ -953,6 +955,16 @@ export default class ToolbarCustomizer extends Plugin {
         void handleQuickNoteFloatCommand(cmd, payload)
       }
     }
+
+	    // 块格式记事弹窗置顶按钮左侧的「在思源打开当前文档」按钮：
+	    // 弹窗（独立 window.html）通过主窗口 webContents 调用此入口，打开弹窗绑定的文档页签
+	    if (!this.isMobile && !this.isInWindow) {
+	      ;(window as any).__qnOpenTargetDoc = () => {
+	        openQuickNoteBoundDocument().catch((error) => {
+	          logger.warn('[QuickNote] 打开当前文档失败:', error)
+	        })
+	      }
+	    }
 
 	    // 一键记事全局快捷键：只在主窗口注册。其回调（triggerDesktopQuickNoteCapture）
 	    // 没有 document.hasFocus() 保护，若子窗口也注册，按下快捷键后思源向所有窗口
@@ -1476,6 +1488,7 @@ export default class ToolbarCustomizer extends Plugin {
     // 清理独立窗口内 LifeLog 钩子
     try { delete (window as any).__tcLifelogTrigger } catch { /* ignore */ }
     try { delete (window as any).__quickNoteFloatCommand } catch { /* ignore */ }
+    try { delete (window as any).__qnOpenTargetDoc } catch { /* ignore */ }
     try { delete (window as any).__quicknoteButtonStyleHandler } catch { /* ignore */ }
 
     // 清理资源

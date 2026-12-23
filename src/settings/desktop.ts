@@ -1195,7 +1195,7 @@ export function createDesktopSettingLayout(
         rowTr('⑤', t("settings.desktop.86", undefined, "叶归LifeLog适配"), t("settings.desktop.87", undefined, "与LifeLog插件深度整合，时间记录更智能，生活管理更高效")),
         rowTr('⑥', t("settings.desktop.88", undefined, "弹窗框模板选择"), t("settings.desktop.89", undefined, "弹出式模板选择器，快速插入常用内容，写作效率倍增")),
         rowTr('⑦', t("settings.desktop.90", undefined, "滚动文档顶部或底部"), t("settings.desktop.91", undefined, "一键直达文档首尾，长文档浏览更轻松")),
-        rowTr('⑧', t("settings.desktop.92", undefined, "图片快捷导入"), t("settings.desktop.93", undefined, "一键选择图片导入笔记。若开启思源块编辑模式，可插入记事弹窗编辑器光标处")),
+        rowTr('⑧', t("settings.desktop.92", undefined, "图片快捷导入"), t("settings.desktop.93", undefined, "一键选择图片导入笔记。开启「无光标时先弹窗输入内容再选图」后，无光标点击会先输入内容再选图，按模板写入日记底部；块编辑模式下可插入记事弹窗光标处")),
         rowTr('⑨', t("settings.desktop.94", undefined, "悬浮标签页Tab"), t("settings.desktop.95", undefined, "多文档快速切换，悬浮Tab栏，自动管理")),
         rowTr('⑩', t("settings.desktop.96", undefined, "悬浮大纲"), t("settings.desktop.97", undefined, "左侧悬浮大纲面板，标题快速跳转，阅读长文必备")),
         rowTr('⑪', t("settings.desktop.98", undefined, "前一篇/后一篇文档"), t("settings.desktop.99", undefined, "底部悬浮导航栏，普通文档按文件树顺序；日记文档在目录第一条/最后一条时可跨父目录继续翻页")),

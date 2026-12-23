@@ -2,8 +2,11 @@ import { sha256 } from "@noble/hashes/sha2";
 import { getFileBlob, putFile, removeFile } from "../api";
 
 export const PREPARED_TTS_CACHE_SCHEMA_VERSION = 2;
-export const PREPARED_TTS_CACHE_AUDIO_DIR = "/data/storage/petal/siyuan-toolbar-customizer/tts-cache/audio";
-const CACHE_MANIFEST_DATA_KEY = "preparedTtsCacheManifest";
+// 预生成朗读缓存只存本机（工作区 temp 目录 + localStorage 清单），不参与思源云同步。
+// 旧版放在 data/storage/petal/.../tts-cache/audio 与 preparedTtsCacheManifest：
+// 每次写入都会进入同步仓库（几 MB 的 WAV + 播放时更新 lastAccessedAt 的清单），会频繁触发同步。
+export const PREPARED_TTS_CACHE_AUDIO_DIR = "/temp/siyuan-toolbar-customizer/tts-cache/audio";
+const CACHE_MANIFEST_LS_KEY = "__tc_prepared_tts_cache_manifest_v2";
 const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
 const DEFAULT_MAX_ENTRIES = 50;
 
@@ -63,6 +66,7 @@ interface PreparedTtsCacheManifest {
 }
 
 let manifest: PreparedTtsCacheManifest = createEmptyManifest();
+let manifestJson = "";
 let initialized = false;
 let maxBytes = DEFAULT_MAX_BYTES;
 let maxEntries = DEFAULT_MAX_ENTRIES;
@@ -70,12 +74,6 @@ let operationQueue: Promise<unknown> = Promise.resolve();
 
 function createEmptyManifest(): PreparedTtsCacheManifest {
   return { schemaVersion: PREPARED_TTS_CACHE_SCHEMA_VERSION, entries: {} };
-}
-
-function getPluginInstance(): any {
-  const plugin = typeof window === "undefined" ? null : (window as any).__pluginInstance;
-  if (!plugin) throw new Error("Prepared TTS cache requires an initialized plugin instance");
-  return plugin;
 }
 
 function cloneDescriptor(descriptor: PreparedCacheDescriptor): PreparedCacheDescriptor {
@@ -201,8 +199,15 @@ function enqueueOperation<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 async function saveManifest(): Promise<void> {
-  const plugin = await getPluginInstance();
-  await plugin.saveData(CACHE_MANIFEST_DATA_KEY, manifest);
+  const json = JSON.stringify(manifest);
+  // 清单只写本机 localStorage：不经过思源 petal 存储，不会触发云同步
+  if (json === manifestJson) return;
+  try {
+    localStorage.setItem(CACHE_MANIFEST_LS_KEY, json);
+    manifestJson = json;
+  } catch (error) {
+    throw new Error(`保存朗读缓存清单失败：${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 async function ensureInitialized(): Promise<void> {
@@ -255,8 +260,20 @@ export async function initPreparedTtsCache(options: PreparedTtsCacheOptions = {}
     maxBytes = Math.max(0, options.maxBytes ?? DEFAULT_MAX_BYTES);
     maxEntries = Math.max(0, options.maxEntries ?? DEFAULT_MAX_ENTRIES);
 
-    const plugin = await getPluginInstance();
-    manifest = migrateManifest(await plugin.loadData(CACHE_MANIFEST_DATA_KEY));
+    // 旧版清单在 petal 存储中（会随同步走），现已迁到本机 localStorage；旧缓存视为过期，
+    // 不再读取/写回，避免升级后两端反复写回旧清单再次触发同步。
+    manifest = createEmptyManifest();
+    manifestJson = "";
+    try {
+      const raw = localStorage.getItem(CACHE_MANIFEST_LS_KEY);
+      if (raw) {
+        manifest = migrateManifest(JSON.parse(raw));
+        manifestJson = JSON.stringify(manifest);
+      }
+    } catch {
+      manifest = createEmptyManifest();
+      manifestJson = "";
+    }
     let changed = false;
     for (const [key, entry] of Object.entries(manifest.entries)) {
       const blob = await getFileBlob(entry.path);
@@ -362,14 +379,9 @@ export async function touchPreparedTtsCacheEntry(key: string): Promise<boolean> 
   return enqueueOperation(async () => {
     const entry = manifest.entries[key];
     if (!entry) return false;
-    const previousLastAccessedAt = entry.lastAccessedAt;
+    // 只更新内存里的访问时间用于本次会话的 LRU 淘汰，不立即落盘/写 petal，
+    // 避免每次播放缓存音频都触发一次存储写入与同步。
     entry.lastAccessedAt = Date.now();
-    try {
-      await saveManifest();
-    } catch (error) {
-      entry.lastAccessedAt = previousLastAccessedAt;
-      throw error;
-    }
     return true;
   });
 }

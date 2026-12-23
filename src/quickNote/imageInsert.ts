@@ -178,6 +178,22 @@ export function clearPreSavedBlockCursor(): void {
   preSavedEditEl = null
 }
 
+/**
+ * 判断一键记事弹窗的块编辑器当前是否有光标/选区。
+ * 用于区分「点击⑧插入弹窗光标处」与「没选中思源块 → 图片记事模式」。
+ * 优先看 mousedown/touchstart 预存的选区（点击按钮时编辑器可能已失焦），其次看当前 Selection。
+ */
+export function hasQuickNoteBlockCursor(): boolean {
+  const handle = getActiveQuickNoteInput()
+  if (!handle || handle.isPlainTextarea()) return false
+  if (preSavedBlockRange && preSavedEditEl && handle.element.contains(preSavedEditEl)) return true
+  // 没有预存选区时，只有当前焦点就在弹窗块编辑器内才算「光标在块内」
+  const activeEl = document.activeElement as HTMLElement | null
+  if (!activeEl || !handle.element.contains(activeEl)) return false
+  if (activeEl.isContentEditable) return true
+  return !!findEditElFromSelection(handle.element)
+}
+
 // ==================== 锚点标记 ====================
 
 const TEXTAREA_ANCHOR = '\u200B__QN_IMG__\u200B'
